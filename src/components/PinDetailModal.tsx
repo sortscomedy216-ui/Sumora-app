@@ -386,10 +386,15 @@ export default function PinDetailModal({
   const getShareUrl = (): string => {
     const envUrl = import.meta.env.VITE_APP_URL;
     let base = window.location.origin;
+    let pathname = window.location.pathname || '/';
+    if (!pathname.endsWith('/')) pathname += '/';
+
     if (envUrl && envUrl.trim() !== '') {
       base = envUrl.trim();
     } else if (base.includes('localhost') || base.includes('capacitor://') || base.startsWith('file://')) {
-      base = 'https://sumora-app.vercel.app'; // professional production shareable fallback
+      base = 'https://vedoworld.in/sumora'; // professional production shareable fallback
+    } else {
+      base = base.replace(/\/$/, '') + pathname;
     }
     base = base.replace(/\/$/, '');
     return `${base}/?pin=${pin.id}`;

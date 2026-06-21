@@ -171,16 +171,19 @@ export default function ProfileTab({
     // Web URL resolver
     const getWebUrl = () => {
       if (typeof window !== 'undefined' && window.location.origin && !window.location.origin.includes('capacitor://') && !window.location.origin.includes('localhost:')) {
-        localStorage.setItem('sumora_last_web_origin', window.location.origin);
-        return window.location.origin;
+        let fullPath = window.location.origin + (window.location.pathname || '/');
+        fullPath = fullPath.replace(/\/$/, '');
+        localStorage.setItem('sumora_last_web_origin', fullPath);
+        return fullPath;
       }
       const savedOrigin = localStorage.getItem('sumora_last_web_origin');
       if (savedOrigin) return savedOrigin;
       
       if (import.meta.env.VITE_APP_URL) {
-        return import.meta.env.VITE_APP_URL;
+        let envUrl = import.meta.env.VITE_APP_URL.trim();
+        return envUrl.replace(/\/$/, '');
       }
-      return 'https://ais-pre-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app';
+      return 'https://vedoworld.in/sumora';
     };
 
     if (isMobileApk && isRealFirebase && db) {
