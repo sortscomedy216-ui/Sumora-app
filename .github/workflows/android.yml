@@ -107,6 +107,11 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
+      - name: Force Regenerate Gradle Wrapper to Fix Corrupt JAR
+        run: |
+          cd android
+          gradle wrapper
+
       - name: Assemble Debug APK using Gradle
         run: |
           cd android
