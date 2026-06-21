@@ -383,6 +383,18 @@ export default function PinDetailModal({
 
   const relatedPins = getScoredRecommendations().slice(0, 10);
 
+  const getShareUrl = (): string => {
+    const envUrl = import.meta.env.VITE_APP_URL;
+    let base = window.location.origin;
+    if (envUrl && envUrl.trim() !== '') {
+      base = envUrl.trim();
+    } else if (base.includes('localhost') || base.includes('capacitor://') || base.startsWith('file://')) {
+      base = 'https://sumora-app.vercel.app'; // professional production shareable fallback
+    }
+    base = base.replace(/\/$/, '');
+    return `${base}/?pin=${pin.id}`;
+  };
+
   const handleToggleLike = () => {
     if (onToggleLike) {
       onToggleLike(pin.id);
@@ -390,7 +402,7 @@ export default function PinDetailModal({
   };
 
   const handleShareLink = async () => {
-    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+    const shareUrl = getShareUrl();
     const shareText = `✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`;
 
     console.log("[Native Share Trigger] Attempting native sharing with message:", shareText);
@@ -825,7 +837,7 @@ export default function PinDetailModal({
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`);
                     window.open(`https://api.whatsapp.com/send?text=${textToSend}`, '_blank');
                   }}
@@ -838,12 +850,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">WhatsApp</span>
                 </button>
-
+ 
                 {/* 2. Telegram */}
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}`);
                     window.open(`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${textToSend}`, '_blank');
                   }}
@@ -856,12 +868,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">Telegram</span>
                 </button>
-
+ 
                 {/* 3. Instagram */}
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     if (navigator.clipboard) {
                       navigator.clipboard.writeText(shareUrl);
                     }
@@ -878,12 +890,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">Instagram</span>
                 </button>
-
+ 
                 {/* 4. Facebook */}
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank');
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
@@ -895,12 +907,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">Facebook</span>
                 </button>
-
+ 
                 {/* 5. Copy Link */}
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     if (navigator.clipboard) {
                       navigator.clipboard.writeText(shareUrl);
                       setCopySuccess(true);
@@ -922,7 +934,7 @@ export default function PinDetailModal({
                     {copySuccess ? "Copied!" : "Copy Link"}
                   </span>
                 </button>
-
+ 
                 {/* 6. Snaptube */}
                 <button
                   type="button"
@@ -940,12 +952,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">Snaptube</span>
                 </button>
-
+ 
                 {/* 7. Message */}
                 <button
                   type="button"
                   onClick={() => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`);
                     window.open(`mailto:?subject=Sumora Inspiration Curation&body=${textToSend}`);
                   }}
@@ -958,12 +970,12 @@ export default function PinDetailModal({
                   </div>
                   <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white transition-colors truncate w-full">Pinterest</span>
                 </button>
-
+ 
                 {/* 8. More */}
                 <button
                   type="button"
                   onClick={async () => {
-                    const shareUrl = `${window.location.origin}${window.location.pathname}?pin=${pin.id}`;
+                    const shareUrl = getShareUrl();
                     if (navigator.share) {
                       try {
                         await navigator.share({

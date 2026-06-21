@@ -605,6 +605,10 @@ interface SettingsDrawerProps {
   onClose: () => void;
   onLogout?: () => void | Promise<void>;
   onDeleteAccount?: () => void | Promise<void>;
+  navHistory?: SettingSection[];
+  setNavHistory?: React.Dispatch<React.SetStateAction<SettingSection[]>> | ((history: SettingSection[]) => void);
+  onPushSection?: (section: SettingSection) => void;
+  onPopSection?: () => void;
 }
 
 // Sub-panels representing the sections
@@ -639,29 +643,50 @@ type SettingSection =
   | 'terms'
   | 'privacy_policy';
 
-export default function SettingsDrawer({ isOpen, onClose, onLogout, onDeleteAccount }: SettingsDrawerProps) {
+export default function SettingsDrawer({ 
+  isOpen, 
+  onClose, 
+  onLogout, 
+  onDeleteAccount,
+  navHistory: propNavHistory,
+  setNavHistory: propSetNavHistory,
+  onPushSection,
+  onPopSection
+}: SettingsDrawerProps) {
   // Navigation stack to support nested options back-button navigation
-  const [navHistory, setNavHistory] = useState<SettingSection[]>(['main']);
+  const [localNavHistory, setLocalNavHistory] = useState<SettingSection[]>(['main']);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
   
+  const navHistory = propNavHistory || localNavHistory;
+  const setNavHistory = propSetNavHistory || setLocalNavHistory;
   const currentSection = navHistory[navHistory.length - 1];
 
   const pushSection = (section: SettingSection) => {
-    setNavHistory(prev => [...prev, section]);
+    if (onPushSection) {
+      onPushSection(section);
+    } else {
+      setNavHistory((prev: any) => [...prev, section]);
+    }
   };
 
   const popSection = () => {
-    if (navHistory.length > 1) {
-      setNavHistory(prev => prev.slice(0, -1));
+    if (onPopSection) {
+      onPopSection();
+    } else if (navHistory.length > 1) {
+      setNavHistory((prev: any) => prev.slice(0, -1));
     }
   };
 
   const handleClose = () => {
-    setNavHistory(['main']);
-    onClose();
+    if (onClose) {
+      onClose();
+    } else {
+      setNavHistory(['main']);
+      onClose();
+    }
   };
 
   // Plain background with custom spacing to match mobile Pinterest screenshots

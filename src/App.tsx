@@ -23,6 +23,9 @@ export default function App() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showSearchTabSuggestions, setShowSearchTabSuggestions] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsNavHistory, setSettingsNavHistory] = useState<any[]>(['main']);
+  const settingsNavHistoryRef = useRef<any[]>(['main']);
+  const isSettingsOpenRef = useRef(false);
   
   // Custom Pins state (loaded from local state store)
   const [pins, setPins] = useState<Pin[]>([]);
@@ -123,7 +126,9 @@ export default function App() {
     showAddModalRef.current = showAddModal;
     activeTabRef.current = activeTab;
     pinsRef.current = pins;
-  }, [pinHistory, selectedPin, showExitPrompt, showAddModal, activeTab, pins]);
+    settingsNavHistoryRef.current = settingsNavHistory;
+    isSettingsOpenRef.current = isSettingsOpen;
+  }, [pinHistory, selectedPin, showExitPrompt, showAddModal, activeTab, pins, settingsNavHistory, isSettingsOpen]);
 
   // Intercept phone / browser back gestures for deep navigation & exit warning
   useEffect(() => {
@@ -147,7 +152,7 @@ export default function App() {
         if (state.isRoot) {
           // We went back all the way to the root state!
           // If they are on home tab, with no open states, prompt for exit
-          if (activeTabRef.current === 'home' && !selectedPinRef.current && !showAddModalRef.current) {
+          if (activeTabRef.current === 'home' && !selectedPinRef.current && !showAddModalRef.current && !isSettingsOpenRef.current) {
             setShowExitPrompt(true);
             showExitPromptRef.current = true;
             // Lock the back key until option selected
@@ -158,6 +163,8 @@ export default function App() {
             setSelectedPin(null);
             setPinHistory([]);
             setShowAddModal(false);
+            setIsSettingsOpen(false);
+            setSettingsNavHistory(['main']);
             window.history.replaceState({ isRoot: true }, '', window.location.pathname);
           }
         } else {
@@ -197,6 +204,17 @@ export default function App() {
           }
 
           setShowAddModal(!!state.showAddModal);
+
+          // Synchronize Settings Drawer state and section nesting history
+          if (state.showSettings) {
+            setIsSettingsOpen(true);
+            if (state.settingsSectionStack) {
+              setSettingsNavHistory(state.settingsSectionStack);
+            }
+          } else {
+            setIsSettingsOpen(false);
+            setSettingsNavHistory(['main']);
+          }
         }
       } else {
         // state is null (e.g. popped past our initialized stack), prompt exit and secure root state
@@ -280,6 +298,50 @@ export default function App() {
   const handleCloseExitPrompt = () => {
     setShowExitPrompt(false);
     showExitPromptRef.current = false;
+  };
+
+  const handleOpenSettings = () => {
+    const currentHist = ['main'];
+    setSettingsNavHistory(currentHist);
+    setIsSettingsOpen(true);
+    
+    window.history.pushState({
+      isRoot: false,
+      tab: activeTab,
+      selectedPinId: selectedPin ? selectedPin.id : null,
+      pinHistoryIds: pinHistory.map(h => ({ pinId: h.pin.id, scrollTop: h.scrollTop })),
+      showAddModal: showAddModal,
+      showSettings: true,
+      settingsSectionStack: currentHist
+    }, '');
+  };
+
+  const handleCloseSettings = () => {
+    if (window.history.state && window.history.state.showSettings) {
+      window.history.back();
+    } else {
+      setIsSettingsOpen(false);
+      setSettingsNavHistory(['main']);
+    }
+  };
+
+  const handlePushSettingsSection = (section: any) => {
+    const nextHist = [...settingsNavHistory, section];
+    setSettingsNavHistory(nextHist);
+    
+    window.history.pushState({
+      isRoot: false,
+      tab: activeTab,
+      selectedPinId: selectedPin ? selectedPin.id : null,
+      pinHistoryIds: pinHistory.map(h => ({ pinId: h.pin.id, scrollTop: h.scrollTop })),
+      showAddModal: showAddModal,
+      showSettings: true,
+      settingsSectionStack: nextHist
+    }, '');
+  };
+
+  const handlePopSettingsSection = () => {
+    window.history.back();
   };
 
   // Dynamic search tab helper cards (Pinterest-like category suggestions)
@@ -1142,7 +1204,7 @@ export default function App() {
 
             {/* Settings gear button */}
             <button
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={handleOpenSettings}
               title="Settings"
               className="w-9.5 h-9.5 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-100 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer"
             >
@@ -1413,9 +1475,13 @@ export default function App() {
       {/* 7. MODAL SLIDER: APP GLOBAL SETTINGS DRAWER */}
       <SettingsDrawer
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={handleCloseSettings}
         onLogout={handleLogoutUser}
         onDeleteAccount={handleDeleteAccountUser}
+        navHistory={settingsNavHistory}
+        setNavHistory={setSettingsNavHistory}
+        onPushSection={handlePushSettingsSection}
+        onPopSection={handlePopSettingsSection}
       />
 
     </div>

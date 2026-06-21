@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sumora</string>
+    <string name="title_activity_main">Sumora</string>
+    <string name="package_name">in.vedoworld.sumora</string>
+    <string name="custom_url_scheme">in.vedoworld.sumora</string>
+</resources>
