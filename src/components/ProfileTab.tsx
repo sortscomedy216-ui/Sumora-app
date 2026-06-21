@@ -92,7 +92,7 @@ export default function ProfileTab({
   const [dbSavedCount, setDbSavedCount] = useState(0);
 
   useEffect(() => {
-    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
+    if (isRealFirebase && db && currentUser) {
       // 1. users/{uid} से User Data पढ़ो
       const userRef = doc(db, 'users', currentUser.uid);
       const unsubscribeUser = onSnapshot(userRef, (snapshot) => {
@@ -125,16 +125,6 @@ export default function ProfileTab({
         unsubscribeLikes();
         unsubscribeSaves();
       };
-    } else if (currentUser?.isMock) {
-      setDbUserProfile({
-        uid: currentUser.uid,
-        name: currentUser.displayName,
-        email: currentUser.email,
-        photoURL: currentUser.photoURL,
-        createdAt: null
-      });
-      setDbLikedCount(Object.keys(userLikes).length);
-      setDbSavedCount(savedPinIds.length);
     } else {
       setDbUserProfile(null);
       setDbLikedCount(0);
@@ -251,15 +241,8 @@ export default function ProfileTab({
     }
 
     if (!isRealFirebase || !auth || !googleProvider) {
-      console.log('Detected offline, unconfigured environment, or mock gateway in non-authenticated shell. Accessing premium guest portal.');
-      const userObj: User = {
-        uid: 'google-partner-' + Date.now(),
-        displayName: 'Google Partner',
-        email: 'partner.user@gmail.com',
-        photoURL: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150',
-        isMock: true
-      };
-      onLogin(userObj);
+      console.log('Detected unconfigured Firebase environment. Secure authenticated logins require a valid Firebase setup.');
+      setLoginError('Firebase is currently unconfigured or unavailable. Only authenticated secure Google logins can be processed.');
       return;
     }
 
@@ -279,81 +262,13 @@ export default function ProfileTab({
       }
     } catch (err: any) {
       console.error('Firebase Auth error context details:', err);
-      // Fallback instantly to a guest session on any local pop-up crash or block
-      console.log('Popup failed. Falling back to local guest session.');
-      const userObj: User = {
-        uid: 'session-guest-' + Date.now(),
-        displayName: 'Sumora Guest',
-        email: 'guest.session@gmail.com',
-        photoURL: null,
-        isMock: true
-      };
-      onLogin(userObj);
+      setLoginError(err?.message || 'Google Sign-In failed. Please try again.');
     }
   };
 
   const handleEmailAuthAction = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoginError(null);
-    if (!emailInput.trim() || !passwordInput.trim()) {
-      setLoginError("Email and password fields are required.");
-      return;
-    }
-    setAuthLoading(true);
-    try {
-      if (isRealFirebase && auth) {
-        if (isSignUp) {
-          const result = await createUserWithEmailAndPassword(auth, emailInput.trim(), passwordInput.trim());
-          if (result.user) {
-            const userObj: User = {
-              uid: result.user.uid,
-              displayName: result.user.displayName,
-              email: result.user.email,
-              photoURL: null,
-              isMock: false
-            };
-            onLogin(userObj);
-          }
-        } else {
-          const result = await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput.trim());
-          if (result.user) {
-            const userObj: User = {
-              uid: result.user.uid,
-              displayName: result.user.displayName,
-              email: result.user.email,
-              photoURL: result.user.photoURL,
-              isMock: false
-            };
-            onLogin(userObj);
-          }
-        }
-      } else {
-        // Offline preview local session registration
-        const alias = emailInput.trim().split('@')[0];
-        const userObj: User = {
-          uid: 'demo-' + Date.now(),
-          displayName: alias.charAt(0).toUpperCase() + alias.slice(1),
-          email: emailInput.trim(),
-          photoURL: null,
-          isMock: true
-        };
-        onLogin(userObj);
-      }
-    } catch (err: any) {
-      console.error('Email Authentication Error - initiating session fallback:', err);
-      // Fall back so developer/user is NEVER blocked from testing the app
-      const alias = emailInput.trim().split('@')[0];
-      const userObj: User = {
-        uid: 'session-' + Date.now(),
-        displayName: alias.charAt(0).toUpperCase() + alias.slice(1),
-        email: emailInput.trim(),
-        photoURL: null,
-        isMock: true
-      };
-      onLogin(userObj);
-    } finally {
-      setAuthLoading(false);
-    }
+    setLoginError("Email authentication is disabled. Please use secure Google Authentication.");
   };
 
   const handleLogoutAction = async () => {

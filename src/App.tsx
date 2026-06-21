@@ -112,8 +112,13 @@ export default function App() {
     if (savedUser) {
       try {
         const parsed = JSON.parse(savedUser);
-        setCurrentUser(parsed);
-        console.log("Restored persisted user session from localStorage:", parsed.email);
+        if (parsed && parsed.isMock) {
+          localStorage.removeItem('sumora_user');
+          console.log("Purged legacy mock session from localStorage.");
+        } else {
+          setCurrentUser(parsed);
+          console.log("Restored persisted user session from localStorage:", parsed.email);
+        }
       } catch (err) {
         console.error("Failed to parse persisted local user session:", err);
       }
@@ -635,7 +640,7 @@ export default function App() {
     let unsubscribeLikes: (() => void) | undefined;
     let unsubscribeSaves: (() => void) | undefined;
 
-    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
+    if (isRealFirebase && db && currentUser) {
       // Subscribe to likes
       const qLikes = query(collection(db, 'likes'), where('uid', '==', currentUser.uid));
       unsubscribeLikes = onSnapshot(qLikes, (snapshot) => {
@@ -740,7 +745,7 @@ export default function App() {
       return;
     }
 
-    if (isRealFirebase && db && !currentUser.isMock) {
+    if (isRealFirebase && db) {
       const docId = `${currentUser.uid}_${pinId}`;
       const saveRef = doc(db, 'saved_posts', docId);
 
@@ -785,7 +790,7 @@ export default function App() {
 
     const isAlreadyLiked = !!userLikes[pinId];
 
-    if (isRealFirebase && db && !currentUser.isMock) {
+    if (isRealFirebase && db) {
       const docId = `${currentUser.uid}_${pinId}`;
       const docRef = doc(db, 'likes', docId);
       const postRef = doc(db, 'posts', pinId);
@@ -898,7 +903,7 @@ export default function App() {
 
   // 6. Handle creating/publishing a new Pin post (with auto check for categories existence)
   const handleAddPin = async (newPin: Pin) => {
-    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
+    if (isRealFirebase && db && currentUser) {
       try {
         // Ensure category exists or add to 'categories' collection dynamically first!
         if (newPin.category && newPin.category !== 'All') {
@@ -956,7 +961,7 @@ export default function App() {
 
   // 7. Login/Logout triggers
   const handleLoginUser = async (user: User) => {
-    if (isRealFirebase && db && user && !user.isMock) {
+    if (isRealFirebase && db && user) {
       let isAdminValue = false;
       try {
         // Sync user document
@@ -991,8 +996,8 @@ export default function App() {
       }
       setCurrentUser({ ...user, isAdmin: isAdminValue });
     } else {
-      setCurrentUser(user);
-      setPermissionError(null);
+      console.error("Authentication rejected: Firebase must be fully configured to authorize sessions.");
+      setCurrentUser(null);
     }
   };
 
@@ -1046,7 +1051,7 @@ export default function App() {
     const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
     localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
 
-    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
+    if (isRealFirebase && db && currentUser) {
       try {
         const docRef = doc(db, 'posts', pinId);
         await deleteDoc(docRef);
