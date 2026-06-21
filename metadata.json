@@ -1,0 +1,6 @@
+{
+  "name": "Sumora",
+  "description": "A visually stunning Pinterest-like photo curation app featuring an elegant splash screen, a fully responsive masonry layout, dynamic search category discovery, interactive Pin expansion, and Google Sign-In support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

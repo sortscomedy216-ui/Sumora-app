@@ -1,0 +1,1423 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings } from 'lucide-react';
+import { Pin, User } from './types';
+import { INITIAL_PINS, CATEGORIES } from './data';
+import Splash from './components/Splash';
+import PinCard from './components/PinCard';
+import PinDetailModal from './components/PinDetailModal';
+import AddPinModal from './components/AddPinModal';
+import ProfileTab from './components/ProfileTab';
+import SearchTabContent from './components/SearchTabContent';
+import SettingsDrawer from './components/SettingsDrawer';
+import { auth, isRealFirebase, db } from './firebase';
+import { onAuthStateChanged, signOut, deleteUser } from 'firebase/auth';
+import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
+import SumoraLogo from './components/SumoraLogo';
+
+export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
+  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'profile'>('home');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [showSearchTabSuggestions, setShowSearchTabSuggestions] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  
+  // Custom Pins state (loaded from local state store)
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [savedPinIds, setSavedPinIds] = useState<string[]>([]);
+  
+  // Infinite scrollpagination states
+  const [visiblePinsCount, setVisiblePinsCount] = useState(20);
+  const [lastVisibleDoc, setLastVisibleDoc] = useState<any>(null);
+  const [hasMore, setHasMore] = useState<boolean>(true);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+
+  // Load custom categories from localStorage or dynamic storage
+  useEffect(() => {
+    const saved = localStorage.getItem('sumora_custom_categories');
+    if (saved) {
+      try {
+        setCustomCategories(JSON.parse(saved));
+      } catch (err) {
+        console.error("Failed to parse custom categories:", err);
+      }
+    }
+  }, []);
+
+  const handleAddCustomCategory = (newCat: string) => {
+    const cleaned = newCat.trim();
+    if (!cleaned) return;
+    const formatted = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    
+    setCustomCategories(prev => {
+      if (prev.includes(formatted) || CATEGORIES.includes(formatted)) {
+        return prev;
+      }
+      const updated = [...prev, formatted];
+      localStorage.setItem('sumora_custom_categories', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  // Combine static and custom/extracted categories dynamically!
+  const allCategories = Array.from(new Set([
+    ...CATEGORIES, 
+    ...customCategories, 
+    ...pins.map(p => p.category)
+  ])).filter(c => c && c.trim() !== '');
+
+  // Reset infinite scroll pagination back to default limit on search filter query alteration
+  useEffect(() => {
+    setVisiblePinsCount(20);
+  }, [selectedCategory, searchQuery]);
+
+  // Handle document scrolling down trigger to add more active pins
+  useEffect(() => {
+    const handleScroll = () => {
+      if (activeTab !== 'home') return;
+      const windowHeight = window.innerHeight;
+      const documentHeight = document.documentElement.scrollHeight;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop;
+      
+      // Infinite scroll listener triggers when user is within 300px of page end
+      if (documentHeight - windowHeight - scrollTop < 300) {
+        setVisiblePinsCount(prev => prev + 20);
+        handleLoadMorePins();
+      }
+    };
+    
+    window.addEventListener('scroll', handleScroll);
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [activeTab, lastVisibleDoc, isLoadingMore, hasMore]);
+
+  // Authentication states
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  
+  // Modals management
+  const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
+  const [pinHistory, setPinHistory] = useState<{ pin: Pin; scrollTop: number }[]>([]);
+  const [showExitPrompt, setShowExitPrompt] = useState(false);
+  const [isExited, setIsExited] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+
+  const pinHistoryRef = useRef<{ pin: Pin; scrollTop: number }[]>([]);
+  const selectedPinRef = useRef<Pin | null>(null);
+  const showExitPromptRef = useRef(false);
+  const showAddModalRef = useRef(false);
+  const isBackNavigatingRef = useRef(false);
+  const checkedUrlPinIdRef = useRef<string | null>(null);
+
+  const activeTabRef = useRef<'home' | 'search' | 'profile'>('home');
+  const pinsRef = useRef<Pin[]>([]);
+  const lastDetailScrollPositionsRef = useRef<Record<string, number>>({});
+
+  // Sync refs so popstate always accesses the latest actual stack and modal states instantly
+  useEffect(() => {
+    pinHistoryRef.current = pinHistory;
+    selectedPinRef.current = selectedPin;
+    showExitPromptRef.current = showExitPrompt;
+    showAddModalRef.current = showAddModal;
+    activeTabRef.current = activeTab;
+    pinsRef.current = pins;
+  }, [pinHistory, selectedPin, showExitPrompt, showAddModal, activeTab, pins]);
+
+  // Intercept phone / browser back gestures for deep navigation & exit warning
+  useEffect(() => {
+    // Inject custom home indicator token so popstate detects the home page back-press safely
+    if (!window.history.state || !window.history.state.isRoot) {
+      window.history.pushState({ isRoot: true }, '');
+    }
+
+    const handleBackIntercept = (e: PopStateEvent) => {
+      // 1. If Exit Prompt is open, close it cleanly
+      if (showExitPromptRef.current) {
+        setShowExitPrompt(false);
+        showExitPromptRef.current = false;
+        return;
+      }
+
+      const state = e.state;
+
+      // 2. If browser popped back, let's check what state we landed on
+      if (state) {
+        if (state.isRoot) {
+          // We went back all the way to the root state!
+          // If they are on home tab, with no open states, prompt for exit
+          if (activeTabRef.current === 'home' && !selectedPinRef.current && !showAddModalRef.current) {
+            setShowExitPrompt(true);
+            showExitPromptRef.current = true;
+            // Lock the back key until option selected
+            window.history.pushState({ isRoot: true }, '');
+          } else {
+            // Return back to baseline home feed
+            setActiveTab('home');
+            setSelectedPin(null);
+            setPinHistory([]);
+            setShowAddModal(false);
+            window.history.replaceState({ isRoot: true }, '', window.location.pathname);
+          }
+        } else {
+          // We popped to a valid previous application state! Restore it perfectly
+          setActiveTab(state.tab || 'home');
+          
+          if (state.selectedPinId !== undefined) {
+            if (state.selectedPinId) {
+              const foundPin = pinsRef.current.find(p => p.id === state.selectedPinId);
+              setSelectedPin(foundPin || null);
+              window.history.replaceState(state, '', `?pin=${state.selectedPinId}`);
+
+              // Re-populate pinHistory mapped from pinHistoryIds
+              if (state.pinHistoryIds) {
+                const restoredHistory = state.pinHistoryIds.map((h: any) => {
+                  const p = pinsRef.current.find(pin => pin.id === h.pinId);
+                  return p ? { pin: p, scrollTop: h.scrollTop } : null;
+                }).filter(Boolean);
+                setPinHistory(restoredHistory);
+              } else {
+                setPinHistory([]);
+              }
+
+              // Restore scroll position
+              const savedScroll = lastDetailScrollPositionsRef.current[state.selectedPinId];
+              if (savedScroll !== undefined) {
+                setTimeout(() => {
+                  const container = document.getElementById('pin-detail-fullscreen-scroll');
+                  if (container) container.scrollTop = savedScroll;
+                }, 15);
+              }
+            } else {
+              setSelectedPin(null);
+              setPinHistory([]);
+              window.history.replaceState(state, '', window.location.pathname);
+            }
+          }
+
+          setShowAddModal(!!state.showAddModal);
+        }
+      } else {
+        // state is null (e.g. popped past our initialized stack), prompt exit and secure root state
+        setShowExitPrompt(true);
+        showExitPromptRef.current = true;
+        window.history.pushState({ isRoot: true }, '');
+      }
+    };
+
+    window.addEventListener('popstate', handleBackIntercept);
+    return () => window.removeEventListener('popstate', handleBackIntercept);
+  }, []);
+
+  const handleSelectPin = (pin: Pin) => {
+    isBackNavigatingRef.current = false;
+    const currentPinVal = selectedPin;
+    
+    // Smoothly measure current scroll depth before transitioning to the newer detail card
+    const container = document.getElementById('pin-detail-fullscreen-scroll');
+    const currentScrollTop = container ? container.scrollTop : 0;
+
+    let newHistory: { pin: Pin; scrollTop: number }[] = [];
+    if (currentPinVal) {
+      // Record leaving pin scroll top
+      lastDetailScrollPositionsRef.current[currentPinVal.id] = currentScrollTop;
+      newHistory = [...pinHistory, { pin: currentPinVal, scrollTop: currentScrollTop }];
+      setPinHistory(newHistory);
+    } else {
+      setPinHistory([]);
+    }
+    
+    setSelectedPin(pin);
+    
+    // Push new history state
+    window.history.pushState({
+      isRoot: false,
+      tab: activeTab,
+      selectedPinId: pin.id,
+      pinHistoryIds: newHistory.map(h => ({ pinId: h.pin.id, scrollTop: h.scrollTop })),
+      showAddModal: false
+    }, '', `?pin=${pin.id}`);
+  };
+
+  const handleNavigateTab = (tab: 'home' | 'search' | 'profile') => {
+    if (activeTab === tab && !selectedPin && !showAddModal) return;
+    
+    window.history.pushState({
+      isRoot: false,
+      tab: tab,
+      selectedPinId: null,
+      showAddModal: false
+    }, '');
+
+    setActiveTab(tab);
+    setSelectedPin(null);
+    setPinHistory([]);
+    setShowAddModal(false);
+  };
+
+  const handleClosePinDetail = () => {
+    isBackNavigatingRef.current = true;
+    window.history.back();
+  };
+
+  const handleOpenAddModal = () => {
+    window.history.pushState({
+      isRoot: false,
+      tab: activeTab,
+      selectedPinId: selectedPin ? selectedPin.id : null,
+      pinHistoryIds: pinHistory.map(h => ({ pinId: h.pin.id, scrollTop: h.scrollTop })),
+      showAddModal: true
+    }, '');
+    
+    setShowAddModal(true);
+  };
+
+  const handleCloseAddModal = () => {
+    window.history.back();
+  };
+
+  const handleCloseExitPrompt = () => {
+    setShowExitPrompt(false);
+    showExitPromptRef.current = false;
+  };
+
+  // Dynamic search tab helper cards (Pinterest-like category suggestions)
+  const trendingSearches = [
+    { title: 'Lord Krishna Wallpapers', query: 'krishna', bg: 'https://images.unsplash.com/photo-1508193638397-1c4234db14d8?w=200' },
+    { title: 'Productive UI/UX Screens', query: 'ui', bg: 'https://images.unsplash.com/photo-1581291518655-9523c9320951?w=200' },
+    { title: 'Spiritual Flute Tattoos', query: 'tattoo', bg: 'https://images.unsplash.com/photo-1598454444314-28649fcaa0e9?w=200' },
+    { title: 'Minimalist Workspaces', query: 'workspace', bg: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=200' },
+    { title: 'Epic Warrior Posters', query: 'karna', bg: 'https://images.unsplash.com/photo-1519074002996-a69e7ac46a42?w=200' },
+    { title: 'Jaipur Heritage Palaces', query: 'jaipur', bg: 'https://images.unsplash.com/photo-1477584322813-f8524d776f80?w=200' }
+  ];
+
+  // 1. Initial Data Setup (with fully dynamic Firestore Paginated queries)
+  const handleLoadInitialPins = async () => {
+    if (!isRealFirebase || !db) {
+      // Load custom created pins (backup local representation)
+      const localCustom = localStorage.getItem('sumora_custom_created_pins');
+      let loadedPins = [...INITIAL_PINS];
+      if (localCustom) {
+        try {
+          const parsedCustom = JSON.parse(localCustom);
+          loadedPins = [...parsedCustom, ...loadedPins];
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      setPins(loadedPins);
+      setHasMore(false);
+      console.log('[Feed] Initial 20 Posts Loaded');
+      console.log('[Feed] Posts Loaded Count:', loadedPins.length);
+      return;
+    }
+
+    try {
+      setIsLoadingMore(true);
+      const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(20));
+      const querySnapshot = await getDocs(q);
+      console.log('[Firestore] Query Success');
+      
+      const fbPins = querySnapshot.docs.map(docSnap => {
+        const data = docSnap.data();
+        return {
+          id: docSnap.id,
+          title: data.title || '',
+          description: data.caption || data.description || '',
+          imageUrl: data.imageUrl || '',
+          category: data.category || 'All',
+          tags: data.tags || [],
+          likesCount: data.likesCount || 0,
+          comments: data.comments || [],
+          author: data.author || {
+            name: 'System Admin',
+            avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          },
+          aspectRatio: data.aspectRatio || 'aspect-[3/4]',
+          createdAt: data.createdAt
+        } as Pin;
+      });
+
+      const lastDoc = querySnapshot.docs[querySnapshot.docs.length - 1] || null;
+      setLastVisibleDoc(lastDoc);
+      setHasMore(querySnapshot.docs.length === 20);
+
+      const combined = [...fbPins, ...INITIAL_PINS];
+      const unique = combined.filter((p, index, self) => 
+        index === self.findIndex((t) => t.id === p.id)
+      );
+
+      setPins(unique);
+      console.log('[Feed] Initial 20 Posts Loaded');
+      console.log('[Feed] Posts Loaded Count:', unique.length);
+    } catch (err) {
+      console.error('[Firestore] Query Failed, falling back to local representation:', err);
+      // Load custom created pins (backup local representation) when offline
+      const localCustom = localStorage.getItem('sumora_custom_created_pins');
+      let loadedPins = [...INITIAL_PINS];
+      if (localCustom) {
+        try {
+          const parsedCustom = JSON.parse(localCustom);
+          loadedPins = [...parsedCustom, ...loadedPins];
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      setPins(loadedPins);
+      setHasMore(false);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
+  const handleLoadMorePins = async () => {
+    if (isLoadingMore || !hasMore || !isRealFirebase || !db || !lastVisibleDoc) return;
+
+    try {
+      setIsLoadingMore(true);
+      console.log('[Feed] Loading Next Page');
+      const q = query(
+        collection(db, 'posts'),
+        orderBy('createdAt', 'desc'),
+        startAfter(lastVisibleDoc),
+        limit(20)
+      );
+      const querySnapshot = await getDocs(q);
+      console.log('[Firestore] Query Success');
+
+      const nextFB = querySnapshot.docs.map(docSnap => {
+        const data = docSnap.data();
+        return {
+          id: docSnap.id,
+          title: data.title || '',
+          description: data.caption || data.description || '',
+          imageUrl: data.imageUrl || '',
+          category: data.category || 'All',
+          tags: data.tags || [],
+          likesCount: data.likesCount || 0,
+          comments: data.comments || [],
+          author: data.author || {
+            name: 'System Admin',
+            avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          },
+          aspectRatio: data.aspectRatio || 'aspect-[3/4]',
+          createdAt: data.createdAt
+        } as Pin;
+      });
+
+      const lastDoc = querySnapshot.docs[querySnapshot.docs.length - 1] || null;
+      setLastVisibleDoc(lastDoc);
+      setHasMore(querySnapshot.docs.length === 20);
+
+      setPins(prev => {
+        const combined = [...prev, ...nextFB];
+        const unique = combined.filter((p, index, self) => 
+          index === self.findIndex((t) => t.id === p.id)
+        );
+        console.log('[Feed] Posts Loaded Count:', unique.length);
+        return unique;
+      });
+    } catch (err) {
+      console.error('[Firestore] Query Failed:', err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    // Load saved pins list
+    const localSaved = localStorage.getItem('sumora_saved_pin_ids');
+    if (localSaved) {
+      try {
+        setSavedPinIds(JSON.parse(localSaved));
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    handleLoadInitialPins();
+  }, [isRealFirebase, db]);
+
+  // Deep-link check to load and auto-select a specific shared post from URL parameter
+  useEffect(() => {
+    const checkUrlDeepLink = async () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const sharedPinId = urlParams.get('pin');
+      if (!sharedPinId || checkedUrlPinIdRef.current === sharedPinId) return;
+
+      // Ensure pin array is loaded
+      if (pins.length === 0) return;
+
+      console.log("[Deep-Link] Match found for shared pin parameter in URL query:", sharedPinId);
+      checkedUrlPinIdRef.current = sharedPinId;
+
+      const matchedPin = pins.find(p => p.id === sharedPinId);
+      if (matchedPin) {
+        setSelectedPin(matchedPin);
+        return;
+      }
+
+      // If not present in loaded feed list, fetch dynamically from Firestore database on demand
+      if (isRealFirebase && db) {
+        try {
+          const docRef = doc(db, 'posts', sharedPinId);
+          const docSnap = await getDoc(docRef);
+          if (docSnap.exists()) {
+            const data = docSnap.data();
+            const pinObj: Pin = {
+              id: docSnap.id,
+              title: data.title || '',
+              description: data.caption || data.description || '',
+              imageUrl: data.imageUrl || '',
+              category: data.category || 'All',
+              tags: data.tags || [],
+              likesCount: data.likesCount || 0,
+              comments: data.comments || [],
+              author: data.author || {
+                name: 'System Admin',
+                avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+              },
+              aspectRatio: data.aspectRatio || 'aspect-[3/4]',
+              createdAt: data.createdAt
+            };
+
+            setPins(prev => {
+              if (!prev.some(p => p.id === pinObj.id)) {
+                return [pinObj, ...prev];
+              }
+              return prev;
+            });
+            setSelectedPin(pinObj);
+          }
+        } catch (fetchErr) {
+          console.error("[Deep-Link-Fetch] Failed to retrieve shared post:", fetchErr);
+        }
+      }
+    };
+
+    checkUrlDeepLink();
+  }, [pins, isRealFirebase, db]);
+
+  // 2. Real-time User Likes map state
+  const [userLikes, setUserLikes] = useState<Record<string, boolean>>({});
+
+  // Real-time Likes and Saves subscriptions
+  useEffect(() => {
+    let unsubscribeLikes: (() => void) | undefined;
+    let unsubscribeSaves: (() => void) | undefined;
+
+    if (isRealFirebase && db && currentUser) {
+      // Subscribe to likes
+      const qLikes = query(collection(db, 'likes'), where('uid', '==', currentUser.uid));
+      unsubscribeLikes = onSnapshot(qLikes, (snapshot) => {
+        const likesMap: Record<string, boolean> = {};
+        snapshot.docs.forEach(docSnap => {
+          const data = docSnap.data();
+          if (data.postId) {
+            likesMap[data.postId] = true;
+          }
+        });
+        setUserLikes(likesMap);
+      }, (error) => {
+        console.error("Error subscribing to user likes:", error);
+      });
+
+      // Subscribe to saved posts
+      const qSaves = query(collection(db, 'saved_posts'), where('uid', '==', currentUser.uid));
+      unsubscribeSaves = onSnapshot(qSaves, (snapshot) => {
+        const savesList = snapshot.docs.map(docSnap => docSnap.data().postId).filter(Boolean);
+        setSavedPinIds(savesList);
+        localStorage.setItem('sumora_saved_pin_ids', JSON.stringify(savesList));
+      }, (error) => {
+        console.error("Error subscribing to user saved posts:", error);
+      });
+    } else {
+      // Reset if logged out
+      setUserLikes({});
+    }
+
+    return () => {
+      if (unsubscribeLikes) unsubscribeLikes();
+      if (unsubscribeSaves) unsubscribeSaves();
+    };
+  }, [currentUser, isRealFirebase, db]);
+
+  // 3. Real Firebase Authentication listener with Admin Access role check & automatic user validation checking
+  useEffect(() => {
+    if (isRealFirebase && auth) {
+      const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+        if (firebaseUser) {
+          let isAdminValue = false;
+          if (db) {
+            try {
+              // Sync/Create User ref in Firestore users/{uid}
+              const userRef = doc(db, 'users', firebaseUser.uid);
+              const userSnap = await getDoc(userRef);
+
+              if (!userSnap.exists()) {
+                await setDoc(userRef, {
+                  uid: firebaseUser.uid,
+                  name: firebaseUser.displayName || 'Sumora Explorer',
+                  username: firebaseUser.email ? firebaseUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
+                  email: firebaseUser.email || '',
+                  photoURL: firebaseUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+                  createdAt: serverTimestamp()
+                });
+                console.log("User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
+              } else {
+                console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
+              }
+
+              const docRef = doc(db, 'admins', firebaseUser.uid);
+              const docSnap = await getDoc(docRef);
+              if (docSnap.exists() && docSnap.data()?.role === 'admin') {
+                isAdminValue = true;
+                console.log('Admin access verified for uid:', firebaseUser.uid);
+              }
+              setPermissionError(null);
+            } catch (err: any) {
+              console.log('Firestore user registration check or administrative collection check is locked:', firebaseUser.uid);
+              if (err?.code === 'permission-denied' || String(err).toLowerCase().includes('permission-denied') || String(err).toLowerCase().includes('insufficient permissions')) {
+                setPermissionError('permission-denied');
+              }
+            }
+          }
+          const userObj: User = {
+            uid: firebaseUser.uid,
+            displayName: firebaseUser.displayName,
+            email: firebaseUser.email,
+            photoURL: firebaseUser.photoURL,
+            isMock: false,
+            isAdmin: isAdminValue
+          };
+          setCurrentUser(userObj);
+        } else {
+          setCurrentUser(null);
+          setPermissionError(null);
+        }
+      });
+      return () => unsubscribe();
+    }
+  }, []);
+
+  // 4. Handle saving/unsaving a Pin (Firestore saved_posts synchronization)
+  const handleToggleSavePin = async (pinId: string, event?: any) => {
+    if (event) {
+      event.stopPropagation();
+    }
+    
+    if (!currentUser) {
+      alert("Please login to save Pins!");
+      return;
+    }
+
+    if (isRealFirebase && db) {
+      const docId = `${currentUser.uid}_${pinId}`;
+      const saveRef = doc(db, 'saved_posts', docId);
+
+      try {
+        if (savedPinIds.includes(pinId)) {
+          await deleteDoc(saveRef);
+          console.log("Post Unsaved - Firebase doc deleted:", docId);
+        } else {
+          await setDoc(saveRef, {
+            uid: currentUser.uid,
+            postId: pinId,
+            createdAt: serverTimestamp()
+          });
+          console.log("Post Saved - Firebase doc created:", docId);
+        }
+      } catch (error) {
+        console.error("Firestore error in handleToggleSavePin:", error);
+      }
+    } else {
+      // Offline fallback state update
+      let updatedIds = [...savedPinIds];
+      if (updatedIds.includes(pinId)) {
+        updatedIds = updatedIds.filter(id => id !== pinId);
+      } else {
+        updatedIds.push(pinId);
+      }
+      setSavedPinIds(updatedIds);
+      localStorage.setItem('sumora_saved_pin_ids', JSON.stringify(updatedIds));
+    }
+  };
+
+  // 5. Handle liking/unliking a Pin (Firestore likes & posts.likesCount decrement/increment atomic updates)
+  const handleToggleLikePin = async (pinId: string, event?: any) => {
+    if (event) {
+      event.stopPropagation();
+    }
+
+    if (!currentUser) {
+      alert("Please login to like Pins!");
+      return;
+    }
+
+    const isAlreadyLiked = !!userLikes[pinId];
+
+    if (isRealFirebase && db) {
+      const docId = `${currentUser.uid}_${pinId}`;
+      const docRef = doc(db, 'likes', docId);
+      const postRef = doc(db, 'posts', pinId);
+
+      try {
+        if (isAlreadyLiked) {
+          // Unlike (atomic decrement of post likesCount)
+          await deleteDoc(docRef);
+          console.log("Post Unliked - doc deleted:", docId);
+          try {
+            await updateDoc(postRef, {
+              likesCount: increment(-1)
+            });
+          } catch (updateErr: any) {
+            // Handle missing pre-seeded pins by seeding them on-demand in DB
+            if (updateErr.code === 'not-found' || (updateErr.message && updateErr.message.includes('No document to update'))) {
+              const currentPin = pins.find(p => p.id === pinId);
+              if (currentPin) {
+                await setDoc(postRef, {
+                  imageUrl: currentPin.imageUrl,
+                  title: currentPin.title,
+                  caption: currentPin.description || '',
+                  category: currentPin.category || 'All',
+                  tags: currentPin.tags || [],
+                  author: currentPin.author || { name: 'System Admin', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop' },
+                  likesCount: Math.max(0, (currentPin.likesCount || 0) - 1),
+                  comments: currentPin.comments || [],
+                  aspectRatio: currentPin.aspectRatio || 'aspect-[3/4]',
+                  createdAt: serverTimestamp()
+                });
+                console.log("Post created on-the-fly under 'posts' since it didn't exist when unliking:", pinId);
+              }
+            } else {
+              throw updateErr;
+            }
+          }
+        } else {
+          // Like (atomic increment of post likesCount)
+          await setDoc(docRef, {
+            uid: currentUser.uid,
+            postId: pinId,
+            createdAt: serverTimestamp()
+          });
+          console.log("Post Liked - doc created:", docId);
+          try {
+            await updateDoc(postRef, {
+              likesCount: increment(1)
+            });
+          } catch (updateErr: any) {
+            // Handle missing pre-seeded pins by seeding them on-demand in DB
+            if (updateErr.code === 'not-found' || (updateErr.message && updateErr.message.includes('No document to update'))) {
+              const currentPin = pins.find(p => p.id === pinId);
+              if (currentPin) {
+                await setDoc(postRef, {
+                  imageUrl: currentPin.imageUrl,
+                  title: currentPin.title,
+                  caption: currentPin.description || '',
+                  category: currentPin.category || 'All',
+                  tags: currentPin.tags || [],
+                  author: currentPin.author || { name: 'System Admin', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop' },
+                  likesCount: (currentPin.likesCount || 0) + 1,
+                  comments: currentPin.comments || [],
+                  aspectRatio: currentPin.aspectRatio || 'aspect-[3/4]',
+                  createdAt: serverTimestamp()
+                });
+                console.log("Post created on-the-fly under 'posts' since it didn't exist when liking:", pinId);
+              }
+            } else {
+              throw updateErr;
+            }
+          }
+        }
+
+        // Update local state is crucial for instant and responsive likesCount changes in the UI!
+        setPins(prev => prev.map(p => {
+          if (p.id === pinId) {
+            return {
+              ...p,
+              likesCount: Math.max(0, (p.likesCount || 0) + (isAlreadyLiked ? -1 : 1))
+            };
+          }
+          return p;
+        }));
+      } catch (error) {
+        console.error("Firestore error in handleToggleLikePin:", error);
+      }
+    } else {
+      // Offline fallback visual mock updates
+      setUserLikes(prev => {
+        const next = { ...prev };
+        if (isAlreadyLiked) {
+          delete next[pinId];
+        } else {
+          next[pinId] = true;
+        }
+        return next;
+      });
+
+      setPins(prev => prev.map(p => {
+        if (p.id === pinId) {
+          return {
+            ...p,
+            likesCount: Math.max(0, (p.likesCount || 0) + (isAlreadyLiked ? -1 : 1))
+          };
+        }
+        return p;
+      }));
+    }
+  };
+
+  // 6. Handle creating/publishing a new Pin post (with auto check for categories existence)
+  const handleAddPin = async (newPin: Pin) => {
+    if (isRealFirebase && db) {
+      try {
+        // Ensure category exists or add to 'categories' collection dynamically first!
+        if (newPin.category && newPin.category !== 'All') {
+          const categoryId = newPin.category.trim();
+          const categoryRef = doc(db, 'categories', categoryId);
+          const catSnap = await getDoc(categoryRef);
+          if (!catSnap.exists()) {
+            await setDoc(categoryRef, {
+              name: categoryId,
+              createdAt: serverTimestamp()
+            });
+            console.log("Category Created - doc added to categories:", categoryId);
+          }
+        }
+
+        const postData = {
+          imageUrl: newPin.imageUrl,
+          title: newPin.title,
+          caption: newPin.description,
+          category: newPin.category,
+          tags: newPin.tags,
+          author: newPin.author,
+          likesCount: 0,
+          comments: [],
+          aspectRatio: newPin.aspectRatio || 'aspect-[3/4]',
+          createdAt: serverTimestamp()
+        };
+
+        const docRef = await addDoc(collection(db, 'posts'), postData);
+        console.log("Post Created - doc added to posts with ID:", docRef.id);
+        const addedCard: Pin = {
+          id: docRef.id,
+          title: newPin.title,
+          description: newPin.description,
+          imageUrl: newPin.imageUrl,
+          category: newPin.category,
+          tags: newPin.tags,
+          likesCount: 0,
+          comments: [],
+          author: newPin.author,
+          aspectRatio: newPin.aspectRatio || 'aspect-[3/4]'
+        };
+        setPins(prev => [addedCard, ...prev]);
+      } catch (error) {
+        console.error("Firestore error in handleAddPin:", error);
+      }
+    } else {
+      // Offline local storage fallback
+      const updated = [newPin, ...pins];
+      setPins(updated);
+      const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+      localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
+    }
+  };
+
+  // 7. Login/Logout triggers
+  const handleLoginUser = async (user: User) => {
+    if (isRealFirebase && db && user && !user.isMock) {
+      let isAdminValue = false;
+      try {
+        // Sync user document
+        const userRef = doc(db, 'users', user.uid);
+        const userSnap = await getDoc(userRef);
+
+        if (!userSnap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            name: user.displayName || 'Sumora Explorer',
+            username: user.email ? user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
+            email: user.email || '',
+            photoURL: user.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+            createdAt: serverTimestamp()
+          });
+          console.log("User Registered - doc created inside users/{uid} collection for:", user.uid);
+        } else {
+          console.log("User Verified - doc already exists in users/{uid} collection for:", user.uid);
+        }
+
+        const docRef = doc(db, 'admins', user.uid);
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists() && docSnap.data()?.role === 'admin') {
+          isAdminValue = true;
+        }
+        setPermissionError(null);
+      } catch (err: any) {
+        console.log('Firestore user/admin login configuration is locked:', user.uid);
+        if (err?.code === 'permission-denied' || String(err).toLowerCase().includes('permission-denied') || String(err).toLowerCase().includes('insufficient permissions')) {
+          setPermissionError('permission-denied');
+        }
+      }
+      setCurrentUser({ ...user, isAdmin: isAdminValue });
+    } else {
+      setCurrentUser(user);
+      setPermissionError(null);
+    }
+  };
+
+  const handleLogoutUser = async () => {
+    if (isRealFirebase && auth) {
+      try {
+        await signOut(auth);
+      } catch (err) {
+        console.error('[Firebase Auth] Signout Failed:', err);
+      }
+    }
+    setCurrentUser(null);
+    setPermissionError(null);
+    setSavedPinIds([]);
+    setUserLikes({});
+  };
+
+  const handleDeleteAccountUser = async () => {
+    if (!currentUser) return;
+
+    try {
+      if (isRealFirebase && db && auth?.currentUser) {
+        // 1. Delete user doc from Firestore
+        const userRef = doc(db, 'users', auth.currentUser.uid);
+        await deleteDoc(userRef);
+        console.log('[Firebase Auth] Deleted user document from Firestore');
+
+        // 2. Delete user auth credentials
+        await deleteUser(auth.currentUser);
+        console.log('[Firebase Auth] Deleted user authentication credentials');
+      }
+    } catch (err: any) {
+      console.error('[Firebase Auth] Failed to delete account from backend:', err);
+      if (err?.code === 'auth/requires-recent-login' || String(err).includes('requires-recent-login')) {
+        throw new Error("For security reasons, this sensitive action requires a recent login. Please log out and back in, then try again.");
+      }
+      throw err;
+    }
+
+    // Perform final client-side purge
+    setCurrentUser(null);
+    setPermissionError(null);
+    setSavedPinIds([]);
+    setUserLikes({});
+    setIsSettingsOpen(false);
+  };
+
+  const handleDeletePin = async (pinId: string) => {
+    const updated = pins.filter(p => p.id !== pinId);
+    setPins(updated);
+    const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+    localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
+
+    if (isRealFirebase && db) {
+      try {
+        const docRef = doc(db, 'posts', pinId);
+        await deleteDoc(docRef);
+        console.log(`Successfully deleted post ${pinId} from Firestore 'posts' collection`);
+      } catch (err) {
+        console.log("Firestore delete failed (element might be local or permissions restricted):", err);
+      }
+    }
+  };
+
+  const handleEditPin = (pinId: string, updatedFields: Partial<Pin>) => {
+    const updated = pins.map(p => {
+      if (p.id === pinId) {
+        return { ...p, ...updatedFields };
+      }
+      return p;
+    });
+    setPins(updated);
+    const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+    localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
+  };
+
+  // Semantic related terminology expands to map elements without titles or tags smoothly
+  const SEMANTIC_EXPANSIONS: { [key: string]: string[] } = {
+    'phone': ['ui', 'ux', 'dashboard', 'productivity', 'layout', 'workspace', 'design', 'device', 'mobile', 'screen'],
+    'ui': ['phone', 'ux', 'dashboard', 'productivity', 'layout', 'design', 'screen', 'interface'],
+    'ux': ['phone', 'ui', 'dashboard', 'productivity', 'layout', 'design', 'screen', 'interface'],
+    'app': ['ui', 'ux', 'phone', 'device', 'screen', 'dashboard', 'productivity'],
+    'krishna': ['god', 'lord', 'divine', 'spiritual', 'temple', 'sunset', 'clouds', 'flute', 'nature', 'peace', 'shree'],
+    'god': ['krishna', 'lord', 'divine', 'spiritual', 'temple', 'peace'],
+    'lord': ['krishna', 'god', 'divine', 'spiritual', 'temple', 'peace'],
+    'spiritual': ['krishna', 'god', 'lord', 'divine', 'temple', 'flute', 'shree'],
+    'tattoo': ['ink', 'pen', 'sketch', 'art', 'flute', 'drawing', 'symbol'],
+    'ink': ['tattoo', 'sketch', 'art', 'flute', 'drawing', 'symbol'],
+    'wallpaper': ['clouds', 'sunset', 'nature', 'mountains', 'scenery', 'spiritual', 'phone'],
+    'palace': ['heritage', 'jaipur', 'culture', 'palaces', 'history', 'royal'],
+    'jaipur': ['palace', 'heritage', 'culture', 'history', 'palaces', 'royal'],
+    'workspace': ['desksetup', 'minimalist', 'productivity', 'office', 'interior', 'computer']
+  };
+
+  const getSearchSuggestions = (queryStr: string) => {
+    const cleaned = queryStr.toLowerCase().trim();
+    if (!cleaned) return [];
+    const candidates = new Set<string>();
+
+    allCategories.forEach(cat => {
+      if (cat.toLowerCase().includes(cleaned)) {
+        candidates.add(cat);
+      }
+    });
+
+    pins.forEach(pin => {
+      pin.tags?.forEach(tag => {
+        if (tag.toLowerCase().includes(cleaned)) {
+          candidates.add(tag);
+        }
+      });
+    });
+
+    pins.forEach(pin => {
+      const words = pin.title.toLowerCase().split(/\s+/);
+      words.forEach(w => {
+        if (w.length > 2 && w.includes(cleaned)) {
+          if (!["the", "and", "under", "with", "from", "for", "that", "this"].includes(w)) {
+            candidates.add(w);
+          }
+        }
+      });
+    });
+
+    return Array.from(candidates).slice(0, 6);
+  };
+
+  // 6. Filtering variables with dynamic synonym and fallback redirect mapper
+  const filteredPins = pins.filter(pin => {
+    const matchesCategory = selectedCategory === 'All' || pin.category.toLowerCase() === selectedCategory.toLowerCase();
+    
+    const queryStr = searchQuery.toLowerCase().trim();
+    if (queryStr === '') return matchesCategory;
+
+    const queryParts = queryStr.split(/\s+/);
+    const matchesSearch = queryParts.every(part => {
+      const literalMatch = 
+        pin.title.toLowerCase().includes(part) ||
+        (pin.description || '').toLowerCase().includes(part) ||
+        pin.category.toLowerCase().includes(part) ||
+        (pin.tags || []).some(tag => tag.toLowerCase().includes(part));
+
+      if (literalMatch) return true;
+
+      const mappedSynonyms = SEMANTIC_EXPANSIONS[part] || [];
+      if (mappedSynonyms.length > 0) {
+        return mappedSynonyms.some(synonym => 
+          pin.title.toLowerCase().includes(synonym) ||
+          (pin.description || '').toLowerCase().includes(synonym) ||
+          pin.category.toLowerCase().includes(synonym) ||
+          (pin.tags || []).some(tag => tag.toLowerCase().includes(synonym))
+        );
+      }
+
+      return false;
+    });
+
+    return matchesCategory && matchesSearch;
+  });
+
+  // Calculate my created pins for profile tab
+  const myCreatedPins = pins.filter(p => p.id.startsWith('custom-pin-'));
+
+  if (isExited) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black text-white flex flex-col items-center justify-center p-6 text-center">
+        <SumoraLogo className="w-32 h-32 mb-6" />
+        <h1 className="text-4xl font-extrabold tracking-tight mb-2 font-sans text-white">Thank you!</h1>
+        <p className="text-zinc-500 text-xs max-w-xs mb-6 leading-relaxed font-sans">
+          You have exited Sumora session cleanly. Refresh or reload this page to enter your creative discover workspace again.
+        </p>
+        <button
+          onClick={() => window.location.reload()}
+          className="px-6 py-3 rounded-xl bg-red-600 hover:bg-red-750 text-white font-black text-xs cursor-pointer transition-all active:scale-95 tracking-wide"
+        >
+          RE-ENTER WORKSPACE
+        </button>
+      </div>
+    );
+  }
+
+  if (showSplash) {
+    return <Splash onComplete={() => setShowSplash(false)} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between">
+      
+      {/* 1. APP NAVBAR HEADER */}
+      <header className="sticky top-0 z-30 bg-zinc-950/85 backdrop-blur-md border-b border-zinc-900 py-4 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
+          
+          {/* Logo with Red badge */}
+          <div className="flex items-center gap-2.5 cursor-pointer select-none group" onClick={() => { setSelectedCategory('All'); setSearchQuery(''); handleNavigateTab('home'); }}>
+            <SumoraLogo className="w-9 h-9 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
+            <span className="text-2xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-red-500">
+              Sumora
+            </span>
+          </div>
+
+          {/* Desktop Direct Search query box with dynamic autocomplete suggestions */}
+          <div className="hidden md:flex flex-1 max-w-lg items-center bg-zinc-900 border border-zinc-800 rounded-full px-4.5 py-2 group focus-within:border-red-600 focus-within:ring-1 focus-within:ring-red-600 transition-all relative">
+            <SearchIcon className="w-4 h-4 text-zinc-550 mr-2.5 group-focus-within:text-red-500" />
+            <input
+              type="text"
+              placeholder="Search wallpapers, tattoos, designs..."
+              value={searchQuery}
+              onFocus={() => setShowSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                handleNavigateTab('home'); // dynamically route to feed on active query typing
+                setShowSuggestions(true);
+              }}
+              className="w-full bg-transparent text-xs text-white placeholder-zinc-500 focus:outline-hidden"
+            />
+            {searchQuery && (
+              <button 
+                onClick={() => {
+                  setSearchQuery('');
+                  setShowSuggestions(false);
+                }} 
+                className="p-0.5 rounded-full hover:bg-zinc-800 text-zinc-400"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Suggestions list popup */}
+            {showSuggestions && searchQuery.trim() !== '' && (
+              <div className="absolute top-11 left-0 right-0 bg-zinc-900/98 backdrop-blur-md border border-zinc-800 rounded-2xl shadow-2xl p-2 z-50 flex flex-col max-h-60 overflow-y-auto">
+                <div className="p-1.5 px-2 border-b border-zinc-805/40 mb-1">
+                  <p className="text-[9px] font-mono tracking-widest text-zinc-550 uppercase">Autocomplete Match</p>
+                </div>
+                {getSearchSuggestions(searchQuery).length === 0 ? (
+                  <div className="p-2.5 text-[11px] text-zinc-500 font-mono">No direct matches. We will run custom semantic fallback search on enter.</div>
+                ) : (
+                  getSearchSuggestions(searchQuery).map(item => (
+                    <button
+                      key={item}
+                      onClick={() => {
+                        setSearchQuery(item);
+                        setShowSuggestions(false);
+                      }}
+                      className="w-full text-left p-2 text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-white rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
+                    >
+                      <SearchIcon className="w-3 h-3 text-zinc-500" />
+                      <span>{item}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Header Action controls matching the screenshot bells + plus */}
+          <div className="flex items-center gap-3">
+            {/* Create Pin symbol button: only show to authenticated admins */}
+            {currentUser?.isAdmin && (
+              <button
+                onClick={() => {
+                  if (!currentUser) {
+                    alert('Please configure session or Sign-In inside the Profile section to create custom Pins!');
+                    handleNavigateTab('profile');
+                  } else {
+                    handleOpenAddModal();
+                  }
+                }}
+                title="Add New Curation"
+                className="w-9.5 h-9.5 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-100 hover:text-red-500 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+              >
+                <Plus className="w-5 h-5 stroke-[2.5px]" />
+              </button>
+            )}
+
+            {/* Settings gear button */}
+            <button
+              onClick={() => setIsSettingsOpen(true)}
+              title="Settings"
+              className="w-9.5 h-9.5 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-100 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            >
+              <Settings className="w-4.5 h-4.5 animate-spin-slow hover:rotate-45 duration-300" />
+            </button>
+          </div>
+
+        </div>
+      </header>
+
+      {/* 2. DYNAMIC CONTENT AREA */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24">
+        <AnimatePresence mode="wait">
+          
+          {/* TAB 1: HOME PINS FEED */}
+          {activeTab === 'home' && (
+            <motion.div
+              key="feed-tab"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="space-y-6"
+            >
+              {/* Real-time description note indicator if filtered */}
+              {(selectedCategory !== 'All' || searchQuery) && (
+                <div className="flex items-center justify-between p-3.5 bg-zinc-900/60 border border-zinc-850 rounded-2xl">
+                  <p className="text-xs text-zinc-400 font-mono">
+                    Showing results for:{' '}
+                    <span className="text-white font-bold font-sans">
+                      {selectedCategory !== 'All' ? `[Category: ${selectedCategory}]` : ''}{' '}
+                      {searchQuery ? `[Query: "${searchQuery}"]` : ''}
+                    </span>
+                  </p>
+                  <button
+                    onClick={() => {
+                      setSelectedCategory('All');
+                      setSearchQuery('');
+                    }}
+                    className="text-xs text-white bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg hover:underline"
+                  >
+                    Clear Filter
+                  </button>
+                </div>
+              )}
+
+              {/* MASONRY PIN BOARD GRID (Matches responsive column layout) */}
+              {filteredPins.length === 0 ? (
+                <div className="text-center py-20 px-4 bg-zinc-900/35 border border-zinc-850 rounded-3xl">
+                  <Sparkles className="w-12 h-12 text-zinc-750 mx-auto mb-4 animate-bounce" />
+                  <p className="font-extrabold text-lg text-zinc-300">No curators match your search</p>
+                  <p className="text-zinc-500 text-xs mt-1.5 max-w-sm mx-auto leading-relaxed">
+                    We couldn't locate pins matching "{searchQuery || selectedCategory}". Try clear filter or post your own pin!
+                  </p>
+                  <button
+                    onClick={() => {
+                      setSelectedCategory('All');
+                      setSearchQuery('');
+                    }}
+                    className="mt-6 px-5 py-2.5 rounded-full bg-white hover:bg-zinc-200 text-black font-black text-xs transition-all cursor-pointer"
+                  >
+                    View All Pins
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <div className="columns-2 sm:columns-3 md:columns-4 gap-4 space-y-4">
+                    {filteredPins.slice(0, visiblePinsCount).map(pin => (
+                      <div key={pin.id} className="break-inside-avoid">
+                        <PinCard
+                          pin={pin}
+                          onSelect={handleSelectPin}
+                          isSavedGlobally={savedPinIds.includes(pin.id)}
+                          onToggleSave={handleToggleSavePin}
+                          isLikedGlobally={!!userLikes[pin.id]}
+                          onToggleLike={handleToggleLikePin}
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  {filteredPins.length > visiblePinsCount && (
+                    <div className="py-8 text-center flex flex-col items-center justify-center gap-2.5">
+                      <div className="flex items-center gap-1.5 text-zinc-500 text-[10.5px] font-mono tracking-widest uppercase animate-pulse">
+                        <span className="w-1.5 h-1.5 rounded-full bg-red-650 animate-ping"></span>
+                        Scroll to discover more... ({filteredPins.length - visiblePinsCount} remaining)
+                      </div>
+                      <div className="h-0.5 w-16 bg-gradient-to-r from-transparent via-zinc-800 to-transparent"></div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {/* TAB 2: EXPLORE / SEARCH CATEGORY HUB */}
+          {activeTab === 'search' && (
+            <motion.div
+              key="search-tab"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+            >
+              <SearchTabContent
+                pins={pins}
+                onSelectPin={handleSelectPin}
+                savedPinIds={savedPinIds}
+                onToggleSave={handleToggleSavePin}
+                userLikes={userLikes}
+                onToggleLike={handleToggleLikePin}
+                allCategories={allCategories}
+                setPins={setPins}
+              />
+            </motion.div>
+          )}
+
+          {/* TAB 3: USER PROFILE TABLET */}
+          {activeTab === 'profile' && (
+            <motion.div
+              key="profile-tab"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+            >
+              <ProfileTab
+                currentUser={currentUser}
+                onLogin={handleLoginUser}
+                onLogout={handleLogoutUser}
+                savedPinIds={savedPinIds}
+                createdPins={myCreatedPins}
+                allPins={pins}
+                onSelectPin={handleSelectPin}
+                onToggleSave={handleToggleSavePin}
+                onDeletePin={handleDeletePin}
+                onEditPin={handleEditPin}
+                onAddPin={handleAddPin}
+                permissionError={permissionError}
+                allCategories={allCategories}
+                onAddCustomCategory={handleAddCustomCategory}
+                userLikes={userLikes}
+                onToggleLike={handleToggleLikePin}
+              />
+            </motion.div>
+          )}
+
+        </AnimatePresence>
+      </main>
+
+      {/* 3. PERSISTENT COMFY FLOATING BOTTOM NAV BAR */}
+      <footer className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 bg-zinc-950/80 border border-zinc-800/80 rounded-full px-5 py-3 shadow-2xl backdrop-blur-lg flex items-center justify-around gap-8 max-w-sm w-[90%]">
+        {/* Navigation Home Icon */}
+        <button
+          onClick={() => { handleNavigateTab('home'); setSelectedCategory('All'); }}
+          className={`flex flex-col items-center justify-center p-1.5 rounded-full transition-all cursor-pointer relative ${
+            activeTab === 'home' ? 'text-white scale-110' : 'text-zinc-500 hover:text-zinc-400'
+          }`}
+          title="Curated Feed"
+        >
+          <Home className="w-5.5 h-5.5" />
+          {activeTab === 'home' && (
+            <motion.div layoutId="navMarker" className="absolute -bottom-1 w-1 h-1 bg-white rounded-full" />
+          )}
+        </button>
+
+        {/* Navigation Search Icon */}
+        <button
+          onClick={() => handleNavigateTab('search')}
+          className={`flex flex-col items-center justify-center p-1.5 rounded-full transition-all cursor-pointer relative ${
+            activeTab === 'search' ? 'text-white scale-110' : 'text-zinc-500 hover:text-zinc-400'
+          }`}
+          title="Search category"
+        >
+          <SearchIcon className="w-5.5 h-5.5" />
+          {activeTab === 'search' && (
+            <motion.div layoutId="navMarker" className="absolute -bottom-1 w-1 h-1 bg-white rounded-full" />
+          )}
+        </button>
+
+        {/* Navigation Profile Icon */}
+        <button
+          onClick={() => handleNavigateTab('profile')}
+          className={`flex flex-col items-center justify-center p-1.5 rounded-full transition-all cursor-pointer relative ${
+            activeTab === 'profile' ? 'text-white scale-110 font-bold' : 'text-zinc-500 hover:text-zinc-400'
+          }`}
+          title="Profile Workspace"
+        >
+          <UserIcon className="w-5.5 h-5.5" />
+          {activeTab === 'profile' && (
+            <motion.div layoutId="navMarker" className="absolute -bottom-1 w-1 h-1 bg-white rounded-full" />
+          )}
+        </button>
+      </footer>
+
+      {/* 4. MODAL: DETAILED PIN EXPANSION VIEW */}
+      <AnimatePresence>
+        {selectedPin && (
+          <PinDetailModal
+            pin={pins.find(p => p.id === selectedPin.id) || selectedPin}
+            allPins={pins}
+            onClose={handleClosePinDetail}
+            onSelectPin={handleSelectPin}
+            isSavedGlobally={savedPinIds.includes(selectedPin.id)}
+            onToggleSave={(pinId) => handleToggleSavePin(pinId)}
+            currentUser={currentUser}
+            onDeletePin={handleDeletePin}
+            onEditPin={handleEditPin}
+            isLikedGlobally={!!userLikes[selectedPin.id]}
+            onToggleLike={handleToggleLikePin}
+            autoScrollToTop={!isBackNavigatingRef.current}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 5. MODAL: CREATIVITY PIN COMPOSER */}
+      <AnimatePresence>
+        {showAddModal && (
+          <AddPinModal
+            onClose={handleCloseAddModal}
+            onAddPin={handleAddPin}
+            allCategories={allCategories}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 6. SYSTEM DIALOG: SYSTEM EXIT CONFIRMATION PROMPT */}
+      <AnimatePresence>
+        {showExitPrompt && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
+            {/* Dark glass backdrop mask */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={handleCloseExitPrompt}
+              className="fixed inset-0 bg-black/80 backdrop-blur-md"
+            />
+
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="relative bg-zinc-900 border border-zinc-800 rounded-3xl p-6 w-full max-w-xs text-center z-10 shadow-2xl"
+            >
+              <SumoraLogo className="w-16 h-16 mx-auto mb-4" />
+              <h3 className="text-xl font-extrabold text-white mb-2 font-sans tracking-tight font-sans">Do you want to exit Sumora?</h3>
+              <p className="text-zinc-400 text-xs mb-6 leading-relaxed font-sans">
+                Aapko Sumora app se bahar nikalna hai? Click "HA" to close.
+              </p>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setIsExited(true)}
+                  className="flex-1 py-3 bg-white hover:bg-zinc-200 text-black font-black text-xs rounded-xl cursor-pointer transition-all active:scale-95"
+                >
+                  HA (YES)
+                </button>
+                <button
+                  onClick={handleCloseExitPrompt}
+                  className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-750 text-zinc-300 font-bold text-xs rounded-xl cursor-pointer transition-all active:scale-95 border border-zinc-700"
+                >
+                  NAHI (NO)
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 7. MODAL SLIDER: APP GLOBAL SETTINGS DRAWER */}
+      <SettingsDrawer
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onLogout={handleLogoutUser}
+        onDeleteAccount={handleDeleteAccountUser}
+      />
+
+    </div>
+  );
+}

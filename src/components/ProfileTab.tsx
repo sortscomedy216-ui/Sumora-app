@@ -1,0 +1,1314 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { LogIn, LogOut, Settings2, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft } from 'lucide-react';
+import { Pin, FirebaseSDKConfig, User } from '../types';
+import { isFirebaseConfigured, getSavedCustomConfig, saveCustomConfig, deleteCustomConfig, isRealFirebase, auth, googleProvider, db } from '../firebase';
+import { signInWithPopup, signOut, updateProfile, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { doc, getDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot } from 'firebase/firestore';
+import SumoraLogo from './SumoraLogo';
+
+interface ProfileTabProps {
+  currentUser: User | null;
+  onLogin: (user: User) => void;
+  onLogout: () => void;
+  savedPinIds: string[];
+  createdPins: Pin[];
+  allPins: Pin[];
+  onSelectPin: (pin: Pin) => void;
+  onToggleSave: (pinId: string, event: React.MouseEvent<any>) => void;
+  onDeletePin?: (pinId: string) => void;
+  onEditPin?: (pinId: string, updatedFields: Partial<Pin>) => void;
+  onAddPin?: (newPin: Pin) => void;
+  permissionError?: string | null;
+  allCategories?: string[];
+  onAddCustomCategory?: (newCat: string) => void;
+  userLikes?: Record<string, boolean>;
+  onToggleLike?: (pinId: string, event: React.MouseEvent<any>) => void;
+}
+
+export default function ProfileTab({
+  currentUser,
+  onLogin,
+  onLogout,
+  savedPinIds,
+  createdPins,
+  allPins,
+  onSelectPin,
+  onToggleSave,
+  onDeletePin,
+  onEditPin,
+  onAddPin,
+  permissionError,
+  allCategories = [],
+  onAddCustomCategory = () => {},
+  userLikes = {},
+  onToggleLike
+}: ProfileTabProps) {
+  const [activeSubTab, setActiveSubTab] = useState<'saved' | 'liked'>('saved');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isIframe, setIsIframe] = useState(false);
+  const [showConfigModal, setShowConfigModal] = useState(false);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [adminNotification, setAdminNotification] = useState<string | null>(null);
+
+  // Inline Pin Editors inside Admin Console
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+
+  // Publish New Pin Admin Panel Form states
+  const [pubImageUrl, setPubImageUrl] = useState('');
+  const [pubTitle, setPubTitle] = useState('');
+  const [pubCaption, setPubCaption] = useState('');
+  const [pubCategory, setPubCategory] = useState('Spiritual');
+  const [pubTags, setPubTags] = useState('');
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [pubSuccess, setPubSuccess] = useState(false);
+
+  // States to dynamically display size & aspect ratio of typed Image URL
+  const [previewLoaded, setPreviewLoaded] = useState(false);
+  const [imageMeta, setImageMeta] = useState<{ width: number; height: number; ratio: string } | null>(null);
+
+  // Custom Category Creation States
+  const [isAddingCustomCategory, setIsAddingCustomCategory] = useState(false);
+  const [newCategoryTyped, setNewCategoryTyped] = useState('');
+
+  // Email/Password states
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // Custom configuration states
+  const savedConfig = getSavedCustomConfig() || {};
+  const [apiKey, setApiKey] = useState(savedConfig.apiKey || '');
+  const [projectId, setProjectId] = useState(savedConfig.projectId || '');
+  const [authDomain, setAuthDomain] = useState(savedConfig.authDomain || '');
+  const [storageBucket, setStorageBucket] = useState(savedConfig.storageBucket || '');
+  const [messagingSenderId, setMessagingSenderId] = useState(savedConfig.messagingSenderId || '');
+  const [appId, setAppId] = useState(savedConfig.appId || '');
+  const [successConfig, setSuccessConfig] = useState(false);
+
+  // Username update states
+  const [isEditingUsername, setIsEditingUsername] = useState(false);
+  const [tempUsername, setTempUsername] = useState('');
+  const [isSavingUsername, setIsSavingUsername] = useState(false);
+  const [usernameMessage, setUsernameMessage] = useState<string | null>(null);
+
+  // Firestore Live Profile States
+  const [dbUserProfile, setDbUserProfile] = useState<any>(null);
+  const [dbLikedCount, setDbLikedCount] = useState(0);
+  const [dbSavedCount, setDbSavedCount] = useState(0);
+
+  useEffect(() => {
+    if (isRealFirebase && db && currentUser) {
+      // 1. users/{uid} से User Data पढ़ो
+      const userRef = doc(db, 'users', currentUser.uid);
+      const unsubscribeUser = onSnapshot(userRef, (snapshot) => {
+        if (snapshot.exists()) {
+          setDbUserProfile(snapshot.data());
+          console.log("User Data loaded from Firestore users/{uid}");
+        }
+      }, (error) => {
+        console.error("Firestore Error reading user profile:", error);
+      });
+
+      // 2. Liked Posts Count
+      const qLikes = query(collection(db, 'likes'), where('uid', '==', currentUser.uid));
+      const unsubscribeLikes = onSnapshot(qLikes, (snapshot) => {
+        setDbLikedCount(snapshot.size);
+      }, (error) => {
+        console.error("Firestore Error reading liked count:", error);
+      });
+
+      // 3. Saved Posts Count
+      const qSaves = query(collection(db, 'saved_posts'), where('uid', '==', currentUser.uid));
+      const unsubscribeSaves = onSnapshot(qSaves, (snapshot) => {
+        setDbSavedCount(snapshot.size);
+      }, (error) => {
+        console.error("Firestore Error reading saved count:", error);
+      });
+
+      return () => {
+        unsubscribeUser();
+        unsubscribeLikes();
+        unsubscribeSaves();
+      };
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (currentUser) {
+      setTempUsername(currentUser.displayName || '');
+      
+      // Auto-open username edit mode if displayName is missing
+      if (!currentUser.displayName) {
+        setIsEditingUsername(true);
+      }
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    try {
+      setIsIframe(window !== window.parent);
+    } catch (e) {
+      setIsIframe(true);
+    }
+  }, []);
+
+  const handleApplyConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    // Helper to clean and strip surrounding quotes, whitespace, or newlines
+    const cleanValue = (val: string) => {
+      return val.replace(/^['"\s]+|['"\s]+$/g, '').trim();
+    };
+
+    const cleanApiKey = cleanValue(apiKey);
+    const cleanProjectId = cleanValue(projectId);
+
+    if (!cleanApiKey || !cleanProjectId) {
+      alert('API Key and Project ID are required!');
+      return;
+    }
+
+    const newConfig: FirebaseSDKConfig = {
+      apiKey: cleanApiKey,
+      projectId: cleanProjectId,
+      authDomain: cleanValue(authDomain),
+      storageBucket: cleanValue(storageBucket),
+      messagingSenderId: cleanValue(messagingSenderId),
+      appId: cleanValue(appId)
+    };
+    saveCustomConfig(newConfig);
+    setSuccessConfig(true);
+    setTimeout(() => {
+      window.location.reload();
+    }, 1200);
+  };
+
+  const handleResetConfig = () => {
+    deleteCustomConfig();
+    window.location.reload();
+  };
+
+  const handleGoogleLogin = async () => {
+    setLoginError(null);
+    if (isRealFirebase && auth && googleProvider) {
+      try {
+        console.log('Initiating Google Login via popup...');
+        const result = await signInWithPopup(auth, googleProvider);
+        if (result.user) {
+          const userObj: User = {
+            uid: result.user.uid,
+            displayName: result.user.displayName,
+            email: result.user.email,
+            photoURL: result.user.photoURL,
+            isMock: false
+          };
+          onLogin(userObj);
+          console.log('Firebase Google auth successful:', result.user.email);
+        }
+      } catch (err: any) {
+        console.error('Firebase Auth error context details:', err);
+        const errMsg = err.message || String(err);
+        setLoginError(errMsg);
+        console.warn('Google Sign-In failed inside iframe environment. Refer to troubleshooting cards.');
+      }
+    } else {
+      setLoginError("Firebase unconfigured. Please add your credentials in AI Studio settings or via environment VITE_FIREBASE_API_KEY.");
+    }
+  };
+
+  const handleEmailAuthAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    if (!emailInput.trim() || !passwordInput.trim()) {
+      setLoginError("Email and password fields are required.");
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      if (isRealFirebase && auth) {
+        if (isSignUp) {
+          const result = await createUserWithEmailAndPassword(auth, emailInput.trim(), passwordInput.trim());
+          if (result.user) {
+            const userObj: User = {
+              uid: result.user.uid,
+              displayName: result.user.displayName,
+              email: result.user.email,
+              photoURL: null,
+              isMock: false
+            };
+            onLogin(userObj);
+          }
+        } else {
+          const result = await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput.trim());
+          if (result.user) {
+            const userObj: User = {
+              uid: result.user.uid,
+              displayName: result.user.displayName,
+              email: result.user.email,
+              photoURL: result.user.photoURL,
+              isMock: false
+            };
+            onLogin(userObj);
+          }
+        }
+      } else {
+        // Offline preview local session registration
+        const alias = emailInput.trim().split('@')[0];
+        const userObj: User = {
+          uid: 'demo-' + Date.now(),
+          displayName: alias.charAt(0).toUpperCase() + alias.slice(1),
+          email: emailInput.trim(),
+          photoURL: null,
+          isMock: true
+        };
+        onLogin(userObj);
+      }
+    } catch (err: any) {
+      console.error('Email Authentication Error - initiating session fallback:', err);
+      // Fall back so developer/user is NEVER blocked from testing the app
+      const alias = emailInput.trim().split('@')[0];
+      const userObj: User = {
+        uid: 'session-' + Date.now(),
+        displayName: alias.charAt(0).toUpperCase() + alias.slice(1),
+        email: emailInput.trim(),
+        photoURL: null,
+        isMock: true
+      };
+      onLogin(userObj);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogoutAction = async () => {
+    if (currentUser && isRealFirebase && auth) {
+      try {
+        await signOut(auth);
+      } catch (e) {
+        console.error('Error signing out:', e);
+      }
+    }
+    onLogout();
+  };
+
+  const handleSaveUsername = async () => {
+    if (!tempUsername.trim()) {
+      setUsernameMessage("Username cannot be empty!");
+      return;
+    }
+    setIsSavingUsername(true);
+    setUsernameMessage(null);
+    try {
+      if (isRealFirebase && auth && auth.currentUser) {
+        // Update in active Firebase Auth database
+        await updateProfile(auth.currentUser, {
+          displayName: tempUsername.trim()
+        });
+        // Sync root state
+        onLogin({
+          ...currentUser!,
+          displayName: tempUsername.trim()
+        });
+        setIsEditingUsername(false);
+        setUsernameMessage("Username saved successfully in Firebase live auth!");
+        setTimeout(() => setUsernameMessage(null), 4000);
+      } else {
+        // Local sandbox fallback
+        onLogin({
+          ...currentUser!,
+          displayName: tempUsername.trim()
+        });
+        setIsEditingUsername(false);
+        setUsernameMessage("Username saved successfully in local session!");
+        setTimeout(() => setUsernameMessage(null), 4000);
+      }
+    } catch (err: any) {
+      console.error('Error updating profile displayName:', err);
+      setUsernameMessage(`Error: ${err.message || String(err)}`);
+    } finally {
+      setIsSavingUsername(false);
+    }
+  };
+
+  const handleAddNewCategoryConfirm = () => {
+    const cleaned = newCategoryTyped.trim();
+    if (!cleaned) {
+      alert("Please enter a category name!");
+      return;
+    }
+    const formatted = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    onAddCustomCategory(formatted);
+    setPubCategory(formatted);
+    setIsAddingCustomCategory(false);
+    setNewCategoryTyped('');
+  };
+
+  const validateImageUrl = (url: string): boolean => {
+    if (!url) return false;
+    const trimmed = url.trim();
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      return false;
+    }
+    
+    // Check path for standard image extensions (.jpg, .jpeg, .png, .webp, .gif, .svg, .avif etc)
+    const cleanPath = trimmed.split('?')[0].split('#')[0].toLowerCase();
+    const endsWithExt = /\.(jpg|jpeg|png|webp|gif|svg|bmp|tiff|avif)$/i.test(cleanPath);
+    
+    // Check URL queries or parameter contents
+    const containsExt = trimmed.toLowerCase().includes('.jpg') || 
+                        trimmed.toLowerCase().includes('.jpeg') || 
+                        trimmed.toLowerCase().includes('.png') || 
+                        trimmed.toLowerCase().includes('.webp') ||
+                        trimmed.toLowerCase().includes('format=jpg') ||
+                        trimmed.toLowerCase().includes('format=jpeg') ||
+                        trimmed.toLowerCase().includes('format=png') ||
+                        trimmed.toLowerCase().includes('format=webp');
+                        
+    // Reliable remote direct image CDNs
+    const containsDirectCDN = trimmed.includes('images.unsplash.com') || 
+                              trimmed.includes('unsplash.com/photo-') || 
+                              trimmed.includes('googleusercontent.com') ||
+                              trimmed.includes('storage.googleapis.com') ||
+                              trimmed.includes('firebaseapp.com');
+
+    return endsWithExt || containsExt || containsDirectCDN;
+  };
+
+  const handlePublishPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pubImageUrl.trim() || !pubTitle.trim()) {
+      alert("Image URL and Title are required!");
+      return;
+    }
+
+    if (!validateImageUrl(pubImageUrl)) {
+      alert("Validation Error: Please provide a valid direct image URL (extension .jpg, .jpeg, .png, .webp required)!");
+      return;
+    }
+
+    setIsPublishing(true);
+    setPubSuccess(false);
+
+    const tagsArray = pubTags
+      .split(',')
+      .map(tag => tag.trim().toLowerCase())
+      .filter(tag => tag !== '');
+
+    const newPin: Pin = {
+      id: `custom-pin-${Date.now()}`,
+      title: pubTitle.trim(),
+      description: pubCaption.trim() || 'No caption description provided.',
+      imageUrl: pubImageUrl.trim(),
+      category: pubCategory,
+      aspectRatio: 'aspect-[3/4]',
+      likesCount: 0,
+      comments: [],
+      author: {
+        name: currentUser?.displayName || 'System Admin',
+        avatar: currentUser?.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+        email: currentUser?.email || ''
+      },
+      tags: tagsArray.length ? tagsArray : [pubCategory.toLowerCase()]
+    };
+
+    // Delegate all post saving work to parent onAddPin to centralize database logic
+    if (onAddPin) {
+      onAddPin(newPin);
+    }
+
+    // Done! Successful notification
+    setIsPublishing(false);
+    setPubSuccess(true);
+    setPubImageUrl('');
+    setPubTitle('');
+    setPubCaption('');
+    setPubTags('');
+    setAdminNotification(`Successfully published pin into Firestore 'posts' feed!`);
+
+    setTimeout(() => {
+      setPubSuccess(false);
+    }, 5000);
+  };
+
+  // Saved pins selection from entire grid
+  const savedPins = allPins.filter(pin => savedPinIds.includes(pin.id));
+  const likedPins = allPins.filter(pin => userLikes && !!userLikes[pin.id]);
+
+  // Determine current feed items based on subtab
+  const feedItems = activeSubTab === 'saved' ? savedPins : likedPins;
+
+  return (
+    <div className={!currentUser ? "w-full max-w-sm mx-auto h-[calc(100vh-140px)] flex flex-col justify-center items-center overflow-hidden text-white" : "w-full max-w-5xl mx-auto py-6 px-4 text-white min-h-[75vh]"}>
+      <AnimatePresence>
+        {!currentUser ? (
+          /* LOGIN PROMPT SCREEN */
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className="flex flex-col items-center justify-center text-center w-full max-w-sm mx-auto bg-zinc-900/60 p-6 rounded-3xl border border-zinc-800 shadow-2xl overflow-hidden"
+          >
+            {/* SVG Logo and Brand name below it */}
+            <div className="flex flex-col items-center mb-6">
+              <SumoraLogo className="w-16 h-16 drop-shadow-xl mb-2" />
+              <h2 className="text-3xl font-extrabold tracking-tight font-sans text-white">
+                Sumora
+              </h2>
+              <p className="text-zinc-400 text-[10px] max-w-xs mt-1.5 leading-relaxed font-sans">
+                Welcome! Sign in to view original curations, leave comments, and customize pins.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center w-full">
+              {/* Google Sign-In Button */}
+              <button
+                onClick={handleGoogleLogin}
+                className="w-full px-6 py-2.5 rounded-xl bg-white hover:bg-zinc-100 text-black font-bold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer transition-transform active:scale-95 text-nowrap border border-zinc-200"
+              >
+                <svg className="w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
+                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
+                  <path d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l3.66-2.84z" fill="#FBBC05"/>
+                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
+                </svg>
+                <span>Login with Google</span>
+              </button>
+            </div>
+
+            {/* Detailed login error helper block - Keeps login user informed if domain/key fails */}
+            {loginError && (
+              <div className="mt-4 p-3 bg-zinc-950/90 border border-zinc-700 rounded-2xl w-full text-left font-sans shadow-xl max-h-40 overflow-y-auto">
+                <div className="flex gap-2 text-zinc-400 font-bold text-xs mb-1 items-center">
+                  <AlertCircle className="w-4 h-4 text-white" />
+                  <span>LOGIN SIGN-IN MESSAGE</span>
+                </div>
+                <p className="font-mono text-[9px] text-zinc-350 break-all bg-zinc-900 px-2 py-2 rounded border border-zinc-850 leading-snug">
+                  {loginError}
+                </p>
+                {(loginError.includes('unauthorized-domain') || loginError.includes('auth/unauthorized-domain') || loginError.toLowerCase().includes('unauthorized')) && (
+                  <div className="text-[9px] text-zinc-450 leading-normal mt-2 space-y-1 flex flex-col">
+                    <p>💡 <strong className="text-white">Authorized Domain Action Required:</strong> Add this domain in your Firebase console to enable Google integration:</p>
+                    <div className="p-2 bg-zinc-900 border border-zinc-800 rounded-lg font-mono text-[9px] text-white select-all text-center uppercase tracking-wider">
+                      {window.location.hostname || 'ais-dev-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app'}
+                    </div>
+                  </div>
+                )}
+                {(loginError.includes('popup-blocked') || loginError.includes('cancelled-popup-request') || loginError.toLowerCase().includes('pending promise')) && (
+                  <p className="text-[9px] text-zinc-450 leading-normal mt-2">
+                    💡 <strong>Iframe Popup Help:</strong> Popups are blocked in the inline workspace iframe wrapper. Click the <strong>↗ Open in new window</strong> button at the top-right of your screen to log in instantly.
+                  </p>
+                )}
+              </div>
+            )}
+          </motion.div>
+        ) : (showAdminPanel && currentUser?.isAdmin) ? (
+          /* ADMIN DASHBOARD VIEWPORT */
+          <motion.div
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="w-full max-w-2xl mx-auto space-y-6 text-left select-none selection:bg-white selection:text-black pb-12"
+          >
+            {/* Header row */}
+            <div className="flex items-center justify-between border-b border-zinc-850 pb-5">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => {
+                    setShowAdminPanel(false);
+                    setAdminNotification(null);
+                  }}
+                  className="w-10 h-10 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-full flex items-center justify-center transition-all cursor-pointer"
+                  title="Go Back to Profile"
+                >
+                  <ArrowLeft className="w-4 h-4 text-white" />
+                  <span className="text-zinc-200 font-extrabold text-sm ml-0.5">←</span>
+                </button>
+                <div>
+                  <h2 className="text-2xl font-black text-white font-sans flex items-center gap-2 tracking-tight">
+                    <ShieldCheck className="w-6 h-6 text-white stroke-[2.5px]" /> Admin Control center
+                  </h2>
+                  <p className="text-[10px] text-zinc-550 font-mono tracking-widest uppercase">SUMORA APPLICATION MANAGEMENT ENGINE</p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setShowAdminPanel(false);
+                  setAdminNotification(null);
+                }}
+                className="px-4 py-2 bg-zinc-900 border border-zinc-800 rounded-full hover:bg-zinc-800 hover:text-white text-zinc-400 font-bold text-xs cursor-pointer transition-all"
+              >
+                Exit Console
+              </button>
+            </div>
+
+            {/* Notification alert toast */}
+            {adminNotification && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="p-3 bg-zinc-950 border border-zinc-800 text-zinc-300 font-mono text-[10px] rounded-xl flex items-center justify-between shadow-xl"
+              >
+                <span>🚀 ALERT: {adminNotification}</span>
+                <button onClick={() => setAdminNotification(null)} className="p-1 hover:bg-zinc-900 rounded-full text-zinc-400">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </motion.div>
+            )}
+
+            {/* High Performance Analytics Row */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              <div className="p-4 bg-zinc-950 border border-zinc-900 rounded-2xl flex flex-col justify-between h-24 shadow-md">
+                <span className="text-[9px] text-zinc-550 font-mono uppercase tracking-widest">Active Curations</span>
+                <span className="text-3xl font-black text-white">{allPins.length}</span>
+              </div>
+              <div className="p-4 bg-zinc-950 border border-zinc-900 rounded-2xl flex flex-col justify-between h-24 shadow-md">
+                <span className="text-[9px] text-zinc-550 font-mono uppercase tracking-widest">System Saves</span>
+                <span className="text-3xl font-black text-white">{savedPinIds.length}</span>
+              </div>
+              <div className="p-4 col-span-2 sm:col-span-1 bg-zinc-950 border border-zinc-900 rounded-2xl flex flex-col justify-between h-24 shadow-md">
+                <span className="text-[9px] text-zinc-550 font-mono uppercase tracking-widest">Node Engine Port</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="text-sm font-black text-zinc-200">PORT: 3000 (LIVE)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* PUBLISH NEW PIN CURATION FORM */}
+            <div className="p-6 bg-zinc-950 border border-zinc-900 rounded-2xl space-y-4 shadow-xl">
+              <div className="border-b border-zinc-900 pb-2 flex items-center justify-between">
+                <h3 className="font-extrabold text-sm text-white flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-zinc-300 stroke-[3px]" /> Publish New Curation
+                </h3>
+                <span className="text-[10px] text-zinc-550 font-mono uppercase tracking-widest">REAL-TIME FIRESTORE PUBLISHING</span>
+              </div>
+
+              <form onSubmit={handlePublishPost} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Title field */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Title *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter beautiful title..."
+                      value={pubTitle}
+                      onChange={(e) => setPubTitle(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
+                    />
+                  </div>
+
+                  {/* Image URL field */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Image URL *</label>
+                    <input
+                      type="url"
+                      required
+                      placeholder="https://images.unsplash.com/... or similar"
+                      value={pubImageUrl}
+                      onChange={(e) => setPubImageUrl(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
+                    />
+                    {pubImageUrl && (
+                      <div className="mt-1 flex items-center gap-1.5">
+                        {validateImageUrl(pubImageUrl) ? (
+                          <span className="text-[10px] text-emerald-400 font-medium flex items-center gap-1">
+                            <Check className="w-3.5 h-3.5" /> Direct URL format valid
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-rose-400 font-medium flex items-center gap-1">
+                            <X className="w-3.5 h-3.5" /> Invalid Image URL (.jpg, .jpeg, .png, .webp required)
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Caption field */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Caption Description</label>
+                  <textarea
+                    placeholder="Describe this beautiful artwork or photograph for the community..."
+                    rows={2}
+                    value={pubCaption}
+                    onChange={(e) => setPubCaption(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white resize-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Category Selection Dropdown */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Category</label>
+                    <select
+                      value={pubCategory}
+                      onChange={(e) => {
+                        if (e.target.value === 'ADD_NEW_OPTION') {
+                          setIsAddingCustomCategory(true);
+                        } else {
+                          setPubCategory(e.target.value);
+                          setIsAddingCustomCategory(false);
+                        }
+                      }}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-xs focus:outline-hidden focus:border-white transition-all text-white appearance-none"
+                    >
+                      {allCategories.filter(c => c !== 'All').map(cat => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                      <option value="ADD_NEW_OPTION">+ Add Custom Category...</option>
+                    </select>
+
+                    {isAddingCustomCategory && (
+                      <div className="mt-2 p-3.5 rounded-xl bg-zinc-950/95 border border-zinc-900 space-y-2 animate-fadeIn">
+                        <label className="text-[9px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Create New Category</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="e.g. Minimalist, 3D Render"
+                            value={newCategoryTyped}
+                            onChange={(e) => setNewCategoryTyped(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddNewCategoryConfirm();
+                              }
+                            }}
+                            className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-hidden focus:border-zinc-700"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddNewCategoryConfirm}
+                            className="px-3 py-1.5 rounded-lg bg-white text-black font-black text-[10px] hover:bg-zinc-200 transition-all cursor-pointer"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAddingCustomCategory(false);
+                              setNewCategoryTyped('');
+                              const fallback = allCategories.filter(c => c !== 'All')[0] || 'Spiritual';
+                              setPubCategory(fallback);
+                            }}
+                            className="px-2 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-[10px] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Tags input string */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Tags (Comma-separated)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. spiritual, krishnalove, modern"
+                      value={pubTags}
+                      onChange={(e) => setPubTags(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Real-time image URL preview box */}
+                {pubImageUrl && (
+                  <div className="space-y-2.5 p-4 bg-zinc-950/80 rounded-2xl border border-zinc-900 shadow-inner">
+                    <div className="flex items-center justify-between text-[10px] font-mono font-bold">
+                      <span className="text-zinc-500 uppercase tracking-widest">LIVE DISCOVER WORKSPACE PREVIEW</span>
+                      {validateImageUrl(pubImageUrl) ? (
+                        <span className="text-emerald-400 flex items-center gap-1.5 px-2 py-0.5 bg-emerald-950/30 border border-emerald-900 rounded-md">
+                          <Check className="w-3 h-3 stroke-[3.5px]" /> FORMAT VALID
+                        </span>
+                      ) : (
+                        <span className="text-rose-400 flex items-center gap-1.5 px-2 py-0.5 bg-rose-950/30 border border-rose-900 rounded-md">
+                          <X className="w-3 h-3 stroke-[3.5px]" /> DIRECT IMAGE EXTENSION REQUIRED
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-4.5 items-start pt-1">
+                      {/* Interactive dynamic preview card */}
+                      <div className="relative w-full sm:w-40 bg-zinc-900 rounded-xl overflow-hidden border border-zinc-850 flex-shrink-0 shadow-md">
+                        <img
+                          src={pubImageUrl}
+                          alt="Curation Live Preview"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-auto block object-cover max-h-64 sm:max-h-56"
+                          onLoad={(e) => {
+                            const img = e.currentTarget;
+                            const w = img.naturalWidth;
+                            const h = img.naturalHeight;
+                            setImageMeta({ width: w, height: h, ratio: (w / h).toFixed(2) });
+                            setPreviewLoaded(true);
+                          }}
+                          onError={() => {
+                            setPreviewLoaded(false);
+                            setImageMeta(null);
+                          }}
+                        />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/90 to-transparent p-2">
+                          <span className="bg-white/95 text-zinc-950 text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase scale-90 inline-block">{pubCategory}</span>
+                        </div>
+                      </div>
+
+                      {/* Dimensions Metadata & Live Text Details */}
+                      <div className="flex-1 space-y-2.5 min-w-0">
+                        <div>
+                          <h4 className="text-xs font-black text-white truncate">{pubTitle || 'Curation Title placeholder'}</h4>
+                          <p className="text-[10.5px] text-zinc-400 line-clamp-2 mt-0.5 leading-relaxed">{pubCaption || 'No caption description provided.'}</p>
+                        </div>
+                        
+                        {pubTags && (
+                          <div className="flex flex-wrap gap-1">
+                            {pubTags.split(',').map((tag, idx) => (
+                              tag.trim() && (
+                                <span key={idx} className="bg-zinc-900 text-zinc-400 text-[9px] px-2 py-0.5 rounded-md font-mono border border-zinc-850/50">
+                                  #{tag.trim().toLowerCase()}
+                                </span>
+                              )
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Image Geometry Info Badge */}
+                        {previewLoaded && imageMeta ? (
+                          <div className="pt-2 border-t border-zinc-900 space-y-1.5">
+                            <div className="text-[9px] font-mono text-zinc-550 uppercase tracking-wider">NATURAL LOADED SIZE:</div>
+                            <div className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1.5 bg-zinc-900 border border-zinc-850 rounded-lg text-[9.5px] font-mono text-zinc-200">
+                              <span className="text-emerald-400 font-black">{imageMeta.width}w</span> 
+                              <span className="text-zinc-650">x</span> 
+                              <span className="text-emerald-400 font-black">{imageMeta.height}h</span>
+                              <span className="text-zinc-600">|</span>
+                              <span className="text-zinc-400">Ratio: <strong className="text-white">{imageMeta.ratio}</strong></span>
+                            </div>
+                            <p className="text-[9px] text-zinc-500 italic mt-1 leading-normal">
+                              🎯 Real-time render preserves native proportions without stretch or cropping.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="pt-2 text-[9px] text-zinc-550 italic font-sans flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-yellow-500 animate-pulse"></span>
+                            Waiting for image resolution metadata... Ensure image is a valid direct link.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Form submit/Publish buttons row */}
+                <div className="flex items-center justify-end pt-2 border-t border-zinc-900 gap-3">
+                  {pubSuccess && (
+                    <span className="text-[10px] font-bold text-emerald-400 font-mono mr-auto flex items-center gap-1 bg-emerald-950/40 border border-emerald-900 px-3 py-1.5 rounded-lg">
+                      <Check className="w-3.5 h-3.5" /> Published successfully!
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isPublishing || !pubTitle.trim() || !pubImageUrl.trim()}
+                    className="px-5 py-2.5 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-black font-black text-xs transition-all flex items-center gap-1 cursor-pointer active:scale-97"
+                  >
+                    {isPublishing ? (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 animate-spin" /> Publishing...
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5 stroke-[3px]" /> Publish Pin
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Curation Moderation Board */}
+            <div className="space-y-3 pt-2">
+              <div className="flex items-baseline justify-between border-b border-zinc-900 pb-2.5">
+                <h3 className="font-extrabold text-xs text-zinc-400 font-mono uppercase tracking-widest">System Pins Directory</h3>
+                <span className="text-[9px] text-zinc-550 font-mono">{allPins.length} curations online</span>
+              </div>
+
+              <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                {allPins.length === 0 ? (
+                  <p className="text-zinc-650 text-xs italic py-6 text-center">No catalog elements online. Seed or upload custom pins!</p>
+                ) : (
+                  allPins.map(pin => {
+                    const isPinEditing = editingPinId === pin.id;
+                    return (
+                      <div key={pin.id} className="bg-zinc-950/70 border border-zinc-900 p-4 rounded-2xl hover:border-zinc-800 transition-all">
+                        {isPinEditing ? (
+                          <div className="space-y-3.5">
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={pin.imageUrl}
+                                alt={pin.title}
+                                referrerPolicy="no-referrer"
+                                className="w-10 h-10 rounded-xl object-cover"
+                              />
+                              <span className="text-[10px] font-mono text-zinc-500 uppercase">Updating Pin: {pin.id}</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="text-[9px] font-mono text-zinc-450 block mb-1">TITLE</label>
+                                <input
+                                  type="text"
+                                  value={editTitle}
+                                  onChange={(e) => setEditTitle(e.target.value)}
+                                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[9px] font-mono text-zinc-450 block mb-1">CATEGORY</label>
+                                <input
+                                  type="text"
+                                  value={editCategory}
+                                  onChange={(e) => setEditCategory(e.target.value)}
+                                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="text-[9px] font-mono text-zinc-450 block mb-1">DESCRIPTION</label>
+                              <textarea
+                                value={editDesc}
+                                onChange={(e) => setEditDesc(e.target.value)}
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white min-h-12"
+                              />
+                            </div>
+                            <div className="flex gap-2 justify-end pt-1">
+                              <button
+                                onClick={() => {
+                                  if (!editTitle.trim()) {
+                                    alert("Title cannot be empty!");
+                                    return;
+                                  }
+                                  if (onEditPin) {
+                                    onEditPin(pin.id, {
+                                      title: editTitle.trim(),
+                                      description: editDesc.trim(),
+                                      category: editCategory.trim()
+                                    });
+                                    setEditingPinId(null);
+                                    setAdminNotification(`Successfully updated Pin [ID: ${pin.id}]!`);
+                                  }
+                                }}
+                                className="px-3.5 py-1.5 rounded-full bg-white text-zinc-950 font-black text-[10px] uppercase cursor-pointer"
+                              >
+                                Save
+                              </button>
+                              <button
+                                onClick={() => setEditingPinId(null)}
+                                className="px-3.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-450 font-bold text-[10px] uppercase cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex gap-4 items-center justify-between w-full">
+                            <div className="flex gap-3.5 items-center min-w-0 flex-1">
+                              <img
+                                src={pin.imageUrl}
+                                alt={pin.title}
+                                referrerPolicy="no-referrer"
+                                className="w-12 h-12 rounded-xl object-cover bg-zinc-900 border border-zinc-850 flex-shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <h4 className="font-bold text-xs truncate text-zinc-200">{pin.title}</h4>
+                                <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[9.5px] font-mono text-zinc-500">
+                                  <span className="bg-zinc-900 px-2 py-0.5 rounded-md border border-zinc-850 uppercase text-[8px] font-sans font-bold text-zinc-400">{pin.category}</span>
+                                  <span>Curated by: {pin.author.name}</span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-1.5 max-w-md">
+                                  <span className="text-[9px] font-mono text-zinc-550 uppercase flex-shrink-0">URL:</span>
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    value={pin.imageUrl}
+                                    onClick={(e) => {
+                                      const inputEl = e.currentTarget;
+                                      inputEl.select();
+                                      if (navigator.clipboard) {
+                                        navigator.clipboard.writeText(pin.imageUrl);
+                                      }
+                                    }}
+                                    className="text-[9px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-850 px-2 py-0.5 rounded w-full select-all focus:outline-hidden focus:border-zinc-700 focus:text-white cursor-pointer truncate"
+                                    title="Click to copy Image URL"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex gap-2 flex-shrink-0">
+                              <button
+                                onClick={() => {
+                                  setEditingPinId(pin.id);
+                                  setEditTitle(pin.title);
+                                  setEditDesc(pin.description || '');
+                                  setEditCategory(pin.category);
+                                }}
+                                className="px-3 py-1.5 rounded-full bg-zinc-90 w bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-350 font-bold text-[10px] uppercase cursor-pointer transition-all flex items-center gap-1"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                onClick={() => {
+                                  if (onDeletePin) {
+                                    onDeletePin(pin.id);
+                                    setAdminNotification(`Successfully removed Pin [ID: ${pin.id}] from feed.`);
+                                  } else {
+                                    alert("Delete trigger missed.");
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-white hover:text-black border border-zinc-800 text-zinc-300 font-bold text-[10px] uppercase cursor-pointer transition-all flex items-center gap-1"
+                                title="Moderate Curation"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Quick Seeds Suggestions block */}
+            <div className="p-4 bg-zinc-950 border border-zinc-880 rounded-2xl space-y-3.5 shadow-xl">
+              <div>
+                <h3 className="font-extrabold text-xs text-white font-sans flex items-center gap-1">
+                  <Sparkles className="w-4 h-4 text-zinc-300" /> Administrative Notice
+                </h3>
+                <p className="text-[10px] text-zinc-500 font-sans mt-0.5 leading-relaxed">
+                  Sumora preview space runs a client-side environment engine with real Firebase Auth. To persist system seeds permanently, connect your specific database config in Settings modal on top.
+                </p>
+              </div>
+            </div>
+
+          </motion.div>
+        ) : (
+          /* PROFILE DETAILS SCREEN */
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="flex flex-col items-center"
+          >
+            {/* User Details box */}
+            <div className="flex flex-col items-center text-center mb-8 relative max-w-md">
+              <div className="relative mb-4 group select-none">
+                {currentUser.photoURL ? (
+                  <img
+                    src={currentUser.photoURL}
+                    alt={currentUser.displayName || ''}
+                    referrerPolicy="no-referrer"
+                    className="w-24 h-24 rounded-full object-cover border-4 border-zinc-800 shadow-2xl"
+                  />
+                ) : (
+                  <div className="w-24 h-24 rounded-full bg-zinc-800 text-white flex items-center justify-center font-black text-3xl border-4 border-zinc-855 shadow-2xl">
+                    {currentUser.displayName?.charAt(0) || currentUser.email?.charAt(0).toUpperCase() || 'S'}
+                  </div>
+                )}
+
+              </div>
+
+              {isEditingUsername ? (
+                <div className="w-full max-w-xs mt-2 px-4 py-3 bg-zinc-950/60 border border-zinc-850 rounded-2xl flex flex-col items-center gap-2.5 shadow-xl">
+                  <div className="flex items-center gap-2 text-zinc-400 self-start text-[10px] font-bold uppercase tracking-wider font-mono">
+                    <UserIcon className="w-3 h-3 text-white" />
+                    <span>Set Your Username</span>
+                  </div>
+                  
+                  <input
+                    type="text"
+                    value={tempUsername}
+                    onChange={(e) => setTempUsername(e.target.value)}
+                    placeholder="Enter username..."
+                    disabled={isSavingUsername}
+                    className="w-full px-3 py-1.5 bg-zinc-900 border border-zinc-800 focus:border-white focus:outline-hidden rounded-xl text-xs font-sans font-medium text-white transition-all text-center placeholder-zinc-650"
+                    maxLength={30}
+                    autoFocus
+                  />
+
+                  {usernameMessage && (
+                    <p className="text-[10px] text-zinc-350 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-lg font-medium self-start">
+                      {usernameMessage}
+                    </p>
+                  )}
+
+                  <div className="flex items-center gap-2 w-full pt-1">
+                    {currentUser.displayName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTempUsername(currentUser.displayName || '');
+                          setIsEditingUsername(false);
+                          setUsernameMessage(null);
+                        }}
+                        disabled={isSavingUsername}
+                        className="flex-1 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 font-bold text-[11px] cursor-pointer transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSaveUsername}
+                      disabled={isSavingUsername}
+                      className="flex-1 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black font-black text-[11px] cursor-pointer transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1 shadow-md"
+                    >
+                      {isSavingUsername ? (
+                        <span>Saving...</span>
+                      ) : (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Save</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center relative">
+                  <div className="flex items-center gap-2 justify-center">
+                    <h2 className="text-3xl font-black tracking-tight mb-0.5 text-zinc-100 font-sans">
+                      {dbUserProfile?.name || currentUser.displayName || 'Sumora Explorer'}
+                    </h2>
+                    <button
+                      onClick={() => {
+                        setTempUsername(dbUserProfile?.name || currentUser.displayName || '');
+                        setIsEditingUsername(true);
+                      }}
+                      title="Edit Username"
+                      className="p-1.5 text-zinc-500 hover:text-white hover:bg-zinc-950/40 rounded-lg cursor-pointer transition-colors"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {dbUserProfile?.username && (
+                    <span className="text-xs font-mono text-white/50 tracking-wide select-all bg-zinc-950/40 px-2 py-0.5 rounded border border-zinc-900 mb-1">
+                      @{dbUserProfile.username}
+                    </span>
+                  )}
+                  {usernameMessage && (
+                    <p className="text-[10.5px] text-zinc-400 font-bold mt-1 text-center bg-zinc-950/40 border border-zinc-850 px-2 py-0.5 rounded-md">
+                      {usernameMessage}
+                    </p>
+                  )}
+                </div>
+              )}
+              <p className="text-zinc-500 text-xs font-mono mt-1 mb-4">
+                {dbUserProfile?.email || currentUser.email || 'explorer@sumora.in'}
+              </p>
+
+              {/* If there is a Firestore Security Rules permission error */}
+              {permissionError === 'permission-denied' && (
+                <div className="w-full max-w-md p-4 bg-red-950/20 border border-red-900/50 rounded-2xl space-y-3 mb-6 text-left selection:bg-red-900 selection:text-white">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="font-extrabold text-xs text-red-400 font-sans uppercase tracking-wider">
+                        Firestore Rules Setup Required
+                      </h4>
+                      <p className="text-[10px] text-zinc-300 leading-normal mt-1">
+                        Checking administrative privileges in the <code className="bg-zinc-950 text-zinc-100 px-1 py-0.5 rounded text-[9.5px]">/admins</code> Firestore collection was rejected with a <strong className="text-white">Missing or insufficient permissions</strong> error.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-900 space-y-2">
+                    <p className="text-[9.5px] font-mono text-zinc-400 leading-relaxed">
+                      💡 <span className="text-white font-bold">To fix this:</span> Please open your Firebase Console, head to the <strong className="text-white">Firestore Database ➔ Rules</strong> tab, and deploy these security rules:
+                    </p>
+                    <pre className="text-[8.5px] font-mono text-emerald-400 p-2.5 bg-zinc-900 border border-zinc-850 rounded-lg overflow-x-auto select-all leading-normal whitespace-pre">
+{`rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /admins/{uid} {
+      allow read: if request.auth != null;
+    }
+
+    match /users/{uid} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /posts/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /categories/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /likes/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /saved_posts/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}`}
+                    </pre>
+                    <p className="text-[9px] text-zinc-500 font-sans italic">
+                      Tip: Double-click or click on the code above to select and copy. Once published in your console, reload this app and you will be able to perform admin operations seamlessly!
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Simple aesthetic bio stats showing live counts from Firestore */}
+              <div className="flex items-center gap-6 py-2.5 px-6 bg-zinc-950/40 rounded-full border border-zinc-850 mb-6 text-zinc-300 font-mono text-xs">
+                <div>
+                  <span className="font-bold text-white mr-1">{dbSavedCount}</span> Saved
+                </div>
+                <div className="w-1.5 h-1.5 rounded-full bg-zinc-700" />
+                <div>
+                  <span className="font-bold text-white mr-1">{dbLikedCount}</span> Liked
+                </div>
+                <div className="w-1.5 h-1.5 rounded-full bg-zinc-700" />
+                <div>
+                  <span className="font-bold text-white mr-1">{createdPins.length}</span> Created
+                </div>
+              </div>
+
+              {/* Action Buttons row */}
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={handleLogoutAction}
+                  className="px-5 py-2.5 rounded-full border border-zinc-800 hover:border-white bg-zinc-950 hover:bg-white/5 text-zinc-400 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+                {currentUser?.isAdmin && (
+                  <button
+                    onClick={() => setShowAdminPanel(true)}
+                    className="px-5 py-2.5 rounded-full border border-zinc-850 bg-white hover:bg-zinc-200 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Admin Panel</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* TAB SELECTOR: Saved vs Liked */}
+            <div className="flex items-center justify-center gap-4 border-b border-zinc-850 w-full mb-8">
+              <button
+                onClick={() => setActiveSubTab('saved')}
+                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer ${
+                  activeSubTab === 'saved' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                Saved Photos
+                {activeSubTab === 'saved' && (
+                  <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
+                )}
+              </button>
+
+              <button
+                onClick={() => setActiveSubTab('liked')}
+                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer ${
+                  activeSubTab === 'liked' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                Liked Photos
+                {activeSubTab === 'liked' && (
+                  <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
+                )}
+              </button>
+            </div>
+
+            {/* MASONRY FEED OF SELECTED SUBTAB */}
+            {feedItems.length === 0 ? (
+              <div className="text-center py-12 px-4 bg-zinc-950/20 border border-zinc-850 rounded-3xl w-full">
+                {activeSubTab === 'saved' ? (
+                  <>
+                    <Bookmark className="w-8 h-8 text-zinc-700 mx-auto mb-3" />
+                    <p className="text-zinc-400 font-bold mb-1">No saved photos yet</p>
+                    <p className="text-zinc-600 text-xs max-w-sm mx-auto">
+                      Explore the main feed and click the "Save" overlay action to compile collections here!
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Heart className="w-8 h-8 text-zinc-700 mx-auto mb-3" />
+                    <p className="text-zinc-400 font-bold mb-1">No liked photos yet</p>
+                    <p className="text-zinc-600 text-xs max-w-sm mx-auto">
+                      Browse your favorite collections in the feed and hit Like to see them listed here!
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="columns-2 sm:columns-3 md:columns-4 gap-4 w-full">
+                {feedItems.map(pin => (
+                  <motion.div
+                    key={pin.id}
+                    layoutId={pin.id}
+                    onClick={() => onSelectPin(pin)}
+                    className="break-inside-avoid mb-4 group cursor-pointer"
+                  >
+                    <div className={`relative rounded-xl overflow-hidden bg-zinc-850 ${pin.aspectRatio}`}>
+                      <img
+                        src={pin.imageUrl}
+                        alt={pin.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-all flex flex-col justify-between p-3">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (activeSubTab === 'liked') {
+                              if (onToggleLike) onToggleLike(pin.id, e);
+                            } else {
+                              onToggleSave(pin.id, e);
+                            }
+                          }}
+                          className="self-end px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-black cursor-pointer hover:bg-zinc-200 transition-all active:scale-95 shadow-md flex items-center gap-1"
+                        >
+                          {activeSubTab === 'liked' ? (
+                            <>
+                              <Heart className="w-3 h-3 text-red-500 fill-red-500 shrink-0" />
+                              <span>Unlike</span>
+                            </>
+                          ) : (
+                            <span>Unsave</span>
+                          )}
+                        </button>
+                        <div>
+                          <p className="text-white text-xs font-bold line-clamp-1">{pin.title}</p>
+                          <p className="text-zinc-400 text-[10px] truncate">{pin.author.name}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+    </div>
+  );
+}

@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin Record",
+      "description": "Administrative access role definition in Firestore databases",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    },
+    "User": {
+      "title": "User Profile",
+      "description": "Store authenticating details, usernames, and dynamic profiles of explorers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "name", "username", "email", "photoURL", "createdAt"]
+    },
+    "Category": {
+      "title": "Pin Category",
+      "description": "Custom registered categories defined dynamically by administrative curation",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "createdAt"]
+    },
+    "Post": {
+      "title": "Visual Pin Post",
+      "description": "Interactive Pinterest curation posts detailing categories, likes counts, and image arrays",
+      "type": "object",
+      "properties": {
+        "imageUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "category": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "likesCount": { "type": "number" },
+        "comments": { "type": "array" },
+        "aspectRatio": { "type": "string" },
+        "author": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["imageUrl", "title", "caption", "category", "likesCount", "comments", "aspectRatio", "author", "createdAt"]
+    },
+    "Like": {
+      "title": "Post Reaction Like",
+      "description": "Synchronized action document validating likeness between a specific explorer and curation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "postId", "createdAt"]
+    },
+    "SavedPost": {
+      "title": "Explorer Saved Pin",
+      "description": "Saved board curation document mapping explorer uid directly to targeted post ids",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "postId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "admins/{uid}": {
+      "schema": "Admin",
+      "description": "User-specific administrative role documents mapped by UID to determine access rights"
+    },
+    "users/{uid}": {
+      "schema": "User",
+      "description": "Synchronized details of active Google or Email explorers logged into Sumora"
+    },
+    "categories/{categoryName}": {
+      "schema": "Category",
+      "description": "Indication of administrative categories curated inside the Sumora explorer dashboard"
+    },
+    "posts/{postId}": {
+      "schema": "Post",
+      "description": "Shared visual image postings with attributes, captions, and comments"
+    },
+    "likes/{uid_postId}": {
+      "schema": "Like",
+      "description": "Like action document mapping uniquely to ensure singular like balance"
+    },
+    "saved_posts/{uid_postId}": {
+      "schema": "SavedPost",
+      "description": "Saves associations tracking specific lists of boards cataloged by authentic users"
+    }
+  }
+}
