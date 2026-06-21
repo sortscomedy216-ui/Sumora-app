@@ -14,6 +14,7 @@ import { auth, isRealFirebase, db } from './firebase';
 import { onAuthStateChanged, signOut, deleteUser } from 'firebase/auth';
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
+import MobileAuthGate from './components/MobileAuthGate';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -99,6 +100,71 @@ export default function App() {
   // Authentication states
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+
+  // Check for specialized parameters (e.g., Mobile Login Gateway)
+  const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const isMobileAuth = urlParams.get('isMobileAuth') === 'true';
+  const sessionId = urlParams.get('sessionId');
+
+  // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
+  useEffect(() => {
+    const savedUser = localStorage.getItem('sumora_user');
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        setCurrentUser(parsed);
+        console.log("Restored persisted user session from localStorage:", parsed.email);
+      } catch (err) {
+        console.error("Failed to parse persisted local user session:", err);
+      }
+    }
+  }, []);
+
+  // Native hardware back button support for Android (Capacitor)
+  useEffect(() => {
+    let appBackButtonListener: any;
+    
+    const initNativeBackButton = async () => {
+      const isCapacitor = typeof window !== 'undefined' && (window as any).Capacitor !== undefined;
+      if (isCapacitor) {
+        console.log("Android native back button integration initialized");
+        const { App: NativeApp } = await import('@capacitor/app');
+        appBackButtonListener = await NativeApp.addListener('backButton', () => {
+          console.log("Capacitor android hardware backButton tapped!");
+          
+          if (showExitPromptRef.current) {
+            // Already showing exit prompt, minimize/exit the app from phone cleanly
+            NativeApp.exitApp();
+            return;
+          }
+
+          const isAtBaseline = activeTabRef.current === 'home' &&
+                               !selectedPinRef.current &&
+                               !showAddModalRef.current &&
+                               !isSettingsOpenRef.current;
+
+          if (isAtBaseline) {
+            // Root home feed: trigger elegant premium exit confirmation prompt dialog modal
+            setShowExitPrompt(true);
+            showExitPromptRef.current = true;
+          } else {
+            // Trigger browser back stack programmatic navigation.
+            // Since Capacitor intercepts the system back button, calling history.back()
+            // manually triggers popstate, which executes state synchronization cleanly and stays 100% in sync!
+            window.history.back();
+          }
+        });
+      }
+    };
+
+    initNativeBackButton();
+
+    return () => {
+      if (appBackButtonListener) {
+        appBackButtonListener.remove();
+      }
+    };
+  }, []);
   
   // Modals management
   const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
@@ -569,7 +635,7 @@ export default function App() {
     let unsubscribeLikes: (() => void) | undefined;
     let unsubscribeSaves: (() => void) | undefined;
 
-    if (isRealFirebase && db && currentUser) {
+    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
       // Subscribe to likes
       const qLikes = query(collection(db, 'likes'), where('uid', '==', currentUser.uid));
       unsubscribeLikes = onSnapshot(qLikes, (snapshot) => {
@@ -674,7 +740,7 @@ export default function App() {
       return;
     }
 
-    if (isRealFirebase && db) {
+    if (isRealFirebase && db && !currentUser.isMock) {
       const docId = `${currentUser.uid}_${pinId}`;
       const saveRef = doc(db, 'saved_posts', docId);
 
@@ -719,7 +785,7 @@ export default function App() {
 
     const isAlreadyLiked = !!userLikes[pinId];
 
-    if (isRealFirebase && db) {
+    if (isRealFirebase && db && !currentUser.isMock) {
       const docId = `${currentUser.uid}_${pinId}`;
       const docRef = doc(db, 'likes', docId);
       const postRef = doc(db, 'posts', pinId);
@@ -832,7 +898,7 @@ export default function App() {
 
   // 6. Handle creating/publishing a new Pin post (with auto check for categories existence)
   const handleAddPin = async (newPin: Pin) => {
-    if (isRealFirebase && db) {
+    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
       try {
         // Ensure category exists or add to 'categories' collection dynamically first!
         if (newPin.category && newPin.category !== 'All') {
@@ -980,7 +1046,7 @@ export default function App() {
     const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
     localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
 
-    if (isRealFirebase && db) {
+    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
       try {
         const docRef = doc(db, 'posts', pinId);
         await deleteDoc(docRef);
@@ -1106,6 +1172,10 @@ export default function App() {
         </button>
       </div>
     );
+  }
+
+  if (isMobileAuth && sessionId) {
+    return <MobileAuthGate sessionId={sessionId} />;
   }
 
   if (showSplash) {

@@ -4,7 +4,7 @@ import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, 
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
 import { signInWithPopup, signOut, updateProfile, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
-import { doc, getDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 
 interface ProfileTabProps {
@@ -92,7 +92,7 @@ export default function ProfileTab({
   const [dbSavedCount, setDbSavedCount] = useState(0);
 
   useEffect(() => {
-    if (isRealFirebase && db && currentUser) {
+    if (isRealFirebase && db && currentUser && !currentUser.isMock) {
       // 1. users/{uid} से User Data पढ़ो
       const userRef = doc(db, 'users', currentUser.uid);
       const unsubscribeUser = onSnapshot(userRef, (snapshot) => {
@@ -125,8 +125,22 @@ export default function ProfileTab({
         unsubscribeLikes();
         unsubscribeSaves();
       };
+    } else if (currentUser?.isMock) {
+      setDbUserProfile({
+        uid: currentUser.uid,
+        name: currentUser.displayName,
+        email: currentUser.email,
+        photoURL: currentUser.photoURL,
+        createdAt: null
+      });
+      setDbLikedCount(Object.keys(userLikes).length);
+      setDbSavedCount(savedPinIds.length);
+    } else {
+      setDbUserProfile(null);
+      setDbLikedCount(0);
+      setDbSavedCount(0);
     }
-  }, [currentUser]);
+  }, [currentUser, savedPinIds, userLikes]);
 
   useEffect(() => {
     if (currentUser) {
@@ -154,8 +168,87 @@ export default function ProfileTab({
     const isMobileApk = window.location.origin.includes('capacitor://') || 
                         (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
     
-    if (isMobileApk || !isRealFirebase || !auth || !googleProvider) {
-      console.log('Detected mobile APK, offline, or unconfigured environment. Auto-logging into custom premium guest account.');
+    // Web URL resolver
+    const getWebUrl = () => {
+      if (typeof window !== 'undefined' && window.location.origin && !window.location.origin.includes('capacitor://') && !window.location.origin.includes('localhost:')) {
+        localStorage.setItem('sumora_last_web_origin', window.location.origin);
+        return window.location.origin;
+      }
+      const savedOrigin = localStorage.getItem('sumora_last_web_origin');
+      if (savedOrigin) return savedOrigin;
+      
+      if (import.meta.env.VITE_APP_URL) {
+        return import.meta.env.VITE_APP_URL;
+      }
+      return 'https://ais-pre-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app';
+    };
+
+    if (isMobileApk && isRealFirebase && db) {
+      console.log('Detected mobile APK running. Launching secure synchronization handshakes via system default browser...');
+      setAuthLoading(true);
+      try {
+        const sessionId = "sumora_auth_" + Math.random().toString(36).substring(2, 10) + Date.now().toString().substring(10);
+        
+        // 1. Subscribe to the authentication state poll doc
+        const pollRef = doc(db, 'auth_polls', sessionId);
+        const unsubscribePoll = onSnapshot(pollRef, async (snapshot) => {
+          if (snapshot.exists()) {
+            const data = snapshot.data();
+            if (data && data.uid) {
+              const userObj: User = {
+                uid: data.uid,
+                displayName: data.displayName,
+                email: data.email,
+                photoURL: data.photoURL,
+                isMock: false
+              };
+              
+              // Persist login state inside localstorage for session persistence
+              localStorage.setItem('sumora_user', JSON.stringify(userObj));
+              
+              onLogin(userObj);
+              console.log('Mobile external browser authorization sync completed successfully!');
+              
+              // Close native browser window dynamically
+              const { Browser } = await import('@capacitor/browser');
+              await Browser.close();
+              
+              try {
+                await deleteDoc(pollRef);
+              } catch (delErr) {
+                console.error('Error cleaning up auth poll document:', delErr);
+              }
+              
+              unsubscribePoll();
+              setAuthLoading(false);
+            }
+          }
+        });
+
+        // 2. Open standard system browser on the web page auth portal
+        const targetHost = getWebUrl();
+        const targetUrl = `${targetHost}/?isMobileAuth=true&sessionId=${sessionId}`;
+        console.log('Mobile redirect handshake URL:', targetUrl);
+        
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.open({ url: targetUrl });
+        
+        // Add automatic 3-minute failsafe timeouts
+        setTimeout(() => {
+          unsubscribePoll();
+          setAuthLoading(false);
+        }, 180000);
+        
+      } catch (mobileErr: any) {
+        console.error('Mobile authentication handshake startup failed:', mobileErr);
+        setLoginError('Could not launch mobile browser authentication. Please try again.');
+        setAuthLoading(false);
+      }
+      return;
+    }
+
+    if (!isRealFirebase || !auth || !googleProvider) {
+      console.log('Detected offline, unconfigured environment, or mock gateway in non-authenticated shell. Accessing premium guest portal.');
       const userObj: User = {
         uid: 'google-partner-' + Date.now(),
         displayName: 'Google Partner',
@@ -183,7 +276,7 @@ export default function ProfileTab({
       }
     } catch (err: any) {
       console.error('Firebase Auth error context details:', err);
-      // If popup fails because of Capacitor or iframe blocker, fallback instantly to a beautiful guest session!
+      // Fallback instantly to a guest session on any local pop-up crash or block
       console.log('Popup failed. Falling back to local guest session.');
       const userObj: User = {
         uid: 'session-guest-' + Date.now(),

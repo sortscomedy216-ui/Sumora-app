@@ -95,7 +95,7 @@ jobs:
             rsvg-convert -w "$size" -h "$size" logo.svg -o "$target_dir/ic_launcher_round.png"
             
             # Adaptive foreground variant
-            rsvg-convert -w "$size" -h "$size" logo.svg -o "$target_dir/ic_launcher_foreground.png"
+            rsvg-convert -w "$size" -h "$size" logo_foreground.svg -o "$target_dir/ic_launcher_foreground.png"
           done
 
           # Overwrite adaptive icon background color with the precise red of the Sumora logo rectangle (#FF0000)
