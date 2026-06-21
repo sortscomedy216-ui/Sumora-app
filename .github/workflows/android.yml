@@ -60,8 +60,14 @@ jobs:
 
       - name: Initialize Capacitor Android Project
         run: |
-          npx cap init Sumora in.vedoworld.sumora --web-dir=dist
-          npx cap add android
+          if [ ! -f "capacitor.config.json" ]; then
+            npx cap init Sumora in.vedoworld.sumora --web-dir=dist
+          fi
+          if [ ! -d "android" ]; then
+            npx cap add android
+          else
+            echo "Android directory already exists in the repository, skipping 'cap add android'."
+          fi
 
       - name: Generate Professional App Icon Assets from SVG Logo
         run: |
