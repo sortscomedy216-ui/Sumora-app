@@ -108,11 +108,16 @@ export default function App() {
 
   // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
   useEffect(() => {
+    if (!isRealFirebase) {
+      localStorage.removeItem('sumora_user');
+      setCurrentUser(null);
+      return;
+    }
     const savedUser = localStorage.getItem('sumora_user');
     if (savedUser) {
       try {
         const parsed = JSON.parse(savedUser);
-        if (parsed && parsed.isMock) {
+        if (parsed && (parsed.isMock || parsed.uid === 'mock-uid')) {
           localStorage.removeItem('sumora_user');
           console.log("Purged legacy mock session from localStorage.");
         } else {
@@ -123,7 +128,7 @@ export default function App() {
         console.error("Failed to parse persisted local user session:", err);
       }
     }
-  }, []);
+  }, [isRealFirebase]);
 
   // Native hardware back button support for Android (Capacitor)
   useEffect(() => {
@@ -721,7 +726,6 @@ export default function App() {
             displayName: firebaseUser.displayName,
             email: firebaseUser.email,
             photoURL: firebaseUser.photoURL,
-            isMock: false,
             isAdmin: isAdminValue
           };
           setCurrentUser(userObj);

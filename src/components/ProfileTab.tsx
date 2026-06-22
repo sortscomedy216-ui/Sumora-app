@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft } from 'lucide-react';
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
-import { signInWithPopup, signOut, updateProfile, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { signInWithPopup, signOut, updateProfile } from 'firebase/auth';
 import { doc, getDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 
@@ -74,10 +74,6 @@ export default function ProfileTab({
   const [isAddingCustomCategory, setIsAddingCustomCategory] = useState(false);
   const [newCategoryTyped, setNewCategoryTyped] = useState('');
 
-  // Email/Password states
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Username update states
@@ -192,8 +188,7 @@ export default function ProfileTab({
                 uid: data.uid,
                 displayName: data.displayName,
                 email: data.email,
-                photoURL: data.photoURL,
-                isMock: false
+                photoURL: data.photoURL
               };
               
               // Persist login state inside localstorage for session persistence
@@ -254,8 +249,7 @@ export default function ProfileTab({
           uid: result.user.uid,
           displayName: result.user.displayName,
           email: result.user.email,
-          photoURL: result.user.photoURL,
-          isMock: false
+          photoURL: result.user.photoURL
         };
         onLogin(userObj);
         console.log('Firebase Google auth successful:', result.user.email);
@@ -264,11 +258,6 @@ export default function ProfileTab({
       console.error('Firebase Auth error context details:', err);
       setLoginError(err?.message || 'Google Sign-In failed. Please try again.');
     }
-  };
-
-  const handleEmailAuthAction = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError("Email authentication is disabled. Please use secure Google Authentication.");
   };
 
   const handleLogoutAction = async () => {
