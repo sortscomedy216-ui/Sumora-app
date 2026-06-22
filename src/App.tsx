@@ -26,7 +26,7 @@ import SumoraLogo from './components/SumoraLogo';
 import MobileAuthGate from './components/MobileAuthGate';
 import StableMasonryGrid from './components/StableMasonryGrid';
 import SkeletonFeed from './components/SkeletonFeed';
-import { initPushNotifications } from './utils/pushNotifications';
+import { setupPushNotificationsAtStartup, requestPushPermissionAndRegister, syncFcmTokenWithUser } from './utils/pushNotifications';
 
 const getDocSectionFromHash = (hash: string) => {
   const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
@@ -194,6 +194,11 @@ export default function App() {
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  // Run Push Notifications initialization on App start
+  useEffect(() => {
+    setupPushNotificationsAtStartup();
   }, []);
 
   // Load custom categories from localStorage or dynamic storage
@@ -1068,8 +1073,8 @@ export default function App() {
           };
           setCurrentUser(userObj);
           
-          // Request and register push notifications on device with Firestore sync
-          initPushNotifications(firebaseUser.uid);
+          // Securely sync the user's existing FCM Token to their Firestore document upon login
+          syncFcmTokenWithUser(firebaseUser.uid);
         } else {
           // Keep persistent custom session if on mobile APK since native Firebase Auth does not exist locally
           if (!isMobileApk) {
@@ -1572,6 +1577,7 @@ export default function App() {
 
   const handleSplashComplete = async () => {
     setShowSplash(false);
+    requestPushPermissionAndRegister();
     const status = await checkRealInternet();
     if (!status) {
       setShowOfflineModal(true);

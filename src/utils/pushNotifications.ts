@@ -4,66 +4,106 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
 /**
- * Initializes push notifications for the signed-in user.
- * Requests credentials, registers with FCM, updates token on Firestore, and configures tap listeners.
+ * Initializes and registers event listeners for Capacitor Push Notifications
+ * at App start-up. Does NOT prompt the user if they haven't granted permission yet,
+ * but registers with FCM immediately if they already have permission.
  */
-export async function initPushNotifications(uid: string) {
+export async function setupPushNotificationsAtStartup() {
+  console.log("APP_START");
+
   if (!Capacitor.isNativePlatform()) {
-    console.log('[PushNotifications] Platform is not native. Skipping registration.');
+    console.log('[PushNotifications] Non-native platform. Skipping push initialization.');
     return;
   }
 
   try {
-    console.log('[PushNotifications] Initializing registration for user:', uid);
+    console.log('[PushNotifications] Initializing Push Notifications setup at startup...');
 
-    // 1. Request notification permissions
+    // 1. Set up listeners first so they catch any early registrations or updates
+    await setupPushListeners();
+
+    // 2. Check if permission has already been granted previously
+    const permStatus = await PushNotifications.checkPermissions();
+    console.log("NOTIFICATION_PERMISSION_STATUS", permStatus.receive);
+
+    if (permStatus.receive === 'granted') {
+      console.log('[PushNotifications] Permission already granted previously. Registering with FCM...');
+      await PushNotifications.register();
+    } else {
+      console.log('[PushNotifications] Permission not yet granted. Awaiting splash screen completion before prompt.');
+    }
+  } catch (err) {
+    console.error('[PushNotifications] Startup stage error:', err);
+  }
+}
+
+/**
+ * Handles explicit permission request and FCM registration after splash screen completes.
+ * If permission was already granted previously, this does not show the prompt popup again,
+ * but ensuresregistration occurs.
+ */
+export async function requestPushPermissionAndRegister() {
+  if (!Capacitor.isNativePlatform()) {
+    return;
+  }
+
+  try {
     let permStatus = await PushNotifications.checkPermissions();
+    console.log("NOTIFICATION_PERMISSION_STATUS", permStatus.receive);
+
     if (permStatus.receive === 'prompt') {
       permStatus = await PushNotifications.requestPermissions();
+      console.log("NOTIFICATION_PERMISSION_STATUS", permStatus.receive);
     }
 
-    if (permStatus.receive !== 'granted') {
-      console.warn('[PushNotifications] User denied permission to receive notifications.');
-      return;
+    if (permStatus.receive === 'granted') {
+      console.log('[PushNotifications] Push permission granted. Prompting FCM registration...');
+      await PushNotifications.register();
+    } else {
+      console.warn('[PushNotifications] Permission denied. Cannot register with FCM.');
     }
+  } catch (err) {
+    console.error('[PushNotifications] Permission prompt stage error:', err);
+  }
+}
 
-    // 2. Register for receiving notifications
-    await PushNotifications.register();
+/**
+ * Attaches FCM listeners for registration success, failures, foreground reception, and click actions.
+ */
+async function setupPushListeners() {
+  try {
+    // Prevent duplicate registrations of the same listener types
+    await PushNotifications.removeAllListeners();
 
-    // 3. Set up event listeners
-    
-    // This event fires on successful registration and handles initial generation / dynamic key refresh
+    // Catch successful FCM registration to store token on device & Firestore
     await PushNotifications.addListener('registration', async (token) => {
-      console.log('[PushNotifications] FCM Device registration successful. Token:', token.value);
-      try {
-        const userRef = doc(db, 'users', uid);
-        await updateDoc(userRef, {
-          fcmToken: token.value,
-          fcmTokenUpdatedAt: new Date().toISOString()
-        });
-        console.log('[PushNotifications] Device token synchronized in Firestore under users/' + uid);
-      } catch (err) {
-        console.warn('[PushNotifications] Failed to write FCM token to user document. The profile might not exist yet:', err);
+      console.log("FCM_REGISTER_SUCCESS");
+      console.log("FCM_TOKEN", token.value);
+
+      // Save token in browser storage so guest users have it saved
+      localStorage.setItem('sumora_fcm_token', token.value);
+
+      // If a user is already signed in dynamically, sync it immediately
+      const currentUserId = getStoredLoggedId();
+      if (currentUserId) {
+        await syncFcmTokenWithUser(currentUserId, token.value);
       }
     });
 
-    // Fired if registration fails
     await PushNotifications.addListener('registrationError', (error) => {
-      console.error('[PushNotifications] Device registration failure:', error.error);
+      console.error('[PushNotifications] Plugin device registration failure:', error.error);
     });
 
-    // Foreground notification visual presentation (configured in capacitor.config.json as well)
     await PushNotifications.addListener('pushNotificationReceived', (notification) => {
-      console.log('[PushNotifications] Foreground notification received:', notification);
+      console.log('[PushNotifications] Received background or foreground notification:', notification);
     });
 
-    // Tap/Action performed (opens the appropriate post)
     await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-      console.log('[PushNotifications] Notification clicked:', action);
+      console.log('[PushNotifications] Tap action detected:', action);
       const data = action.notification.data;
       if (data && data.postId) {
-        console.log('[PushNotifications] Tap action associated with Post ID:', data.postId);
-        // Dispatch custom global event so App.tsx can select and open the deep-linked post detail modal
+        console.log('[PushNotifications] Redirection requested for Post ID:', data.postId);
+        // Dispatch custom global event so App.tsx loads/renders the detail modal
         const event = new CustomEvent('open-post-from-push', { 
           detail: { postId: data.postId } 
         });
@@ -71,7 +111,47 @@ export async function initPushNotifications(uid: string) {
       }
     });
 
+    console.log('[PushNotifications] Listeners successfully initialized and configured.');
   } catch (err) {
-    console.error('[PushNotifications] Initialization exception caught:', err);
+    console.error('[PushNotifications] Error registering listeners:', err);
   }
+}
+
+/**
+ * Synchronizes the generated FCM token with the Firestore document users/{uid}.
+ * Called after registration, or after a custom sign-in/auth transition occurs.
+ */
+export async function syncFcmTokenWithUser(uid: string, tokenParam?: string) {
+  const token = tokenParam || localStorage.getItem('sumora_fcm_token');
+  if (!token) {
+    console.log('[PushNotifications] No existing FCM token stored on device. Skipping document update.');
+    return;
+  }
+
+  try {
+    const userRef = doc(db, 'users', uid);
+    await updateDoc(userRef, {
+      fcmToken: token,
+      fcmTokenUpdatedAt: new Date().toISOString()
+    });
+    console.log(`[PushNotifications] FCM Token successfully linked/updated under user Firestore profile 'users/${uid}'`);
+  } catch (err) {
+    console.warn(`[PushNotifications] Failed to synchronize token with 'users/${uid}'. Non-fatal:`, err);
+  }
+}
+
+/**
+ * Helper to retrieve stored current session user if any
+ */
+function getStoredLoggedId(): string | null {
+  try {
+    const sessionStr = localStorage.getItem('sumora_user_session');
+    if (sessionStr) {
+      const parsed = JSON.parse(sessionStr);
+      return parsed?.uid || null;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return null;
 }
