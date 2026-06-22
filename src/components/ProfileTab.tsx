@@ -188,17 +188,21 @@ export default function ProfileTab({
     };
 
     if (isMobileApk && isRealFirebase && db) {
-      console.log('Detected mobile APK running. Launching secure synchronization handshakes via system default browser...');
+      console.log('[FIREBASE AUDIT] Step A: Mobile APK context verified. Starting synchronization session.');
       setAuthLoading(true);
       try {
         const sessionId = "sumora_auth_" + Math.random().toString(36).substring(2, 10) + Date.now().toString().substring(10);
+        console.log('[FIREBASE AUDIT] Step B: Session ID generated:', sessionId);
         
         // 1. Subscribe to the authentication state poll doc
         const pollRef = doc(db, 'auth_polls', sessionId);
+        console.log('[FIREBASE AUDIT] Step C: Launching Firestore snapshot listener on path: auth_polls/' + sessionId);
         const unsubscribePoll = onSnapshot(pollRef, async (snapshot) => {
+          console.log('[FIREBASE AUDIT] Step F: Received database stream update for sessionId:', sessionId, "Exists?", snapshot.exists());
           if (snapshot.exists()) {
             const data = snapshot.data();
             if (data && data.uid) {
+              console.log('[FIREBASE AUDIT] Step G: Valid synchronization user info loaded. Processing login for:', data.email);
               const userObj: User = {
                 uid: data.uid,
                 displayName: data.displayName,
@@ -210,30 +214,40 @@ export default function ProfileTab({
               localStorage.setItem('sumora_user', JSON.stringify(userObj));
               
               onLogin(userObj);
-              console.log('Mobile external browser authorization sync completed successfully!');
+              console.log('[FIREBASE AUDIT] Step H: session synchronized successfully! Closing system browser...');
               
               // Close native browser window dynamically
               const { Browser } = await import('@capacitor/browser');
               await Browser.close();
               
               try {
+                console.log('[FIREBASE AUDIT] Step I: Cleaning up temporary auth_polls coordinator document.');
                 await deleteDoc(pollRef);
               } catch (delErr) {
-                console.error('Error cleaning up auth poll document:', delErr);
+                console.error('[FIREBASE AUDIT] Safe warning: Cleanup of poll token finished with code:', delErr);
               }
               
               unsubscribePoll();
               setAuthLoading(false);
             }
           }
+        }, (error) => {
+          console.error('[FIREBASE AUDIT] Step C Fail: Firestore polling snap subscriber broke with error:', error);
+          let readableReason = `Mobile synchronization feed error: ${error.message}`;
+          if (error.code === 'permission-denied') {
+            readableReason = `Database read permission denied (code: ${error.code}). Make sure the Firestore security rules permit public public reads/writes to 'auth_polls' collection and have been deployed.`;
+          }
+          setLoginError(readableReason);
+          setAuthLoading(false);
         });
 
         // 2. Open standard system browser on the web page auth portal
         const targetHost = getWebUrl();
         const targetUrl = `${targetHost}/?isMobileAuth=true&sessionId=${sessionId}`;
-        console.log('Mobile redirect handshake URL:', targetUrl);
+        console.log('[FIREBASE AUDIT] Step D: Resolved system browser companion target URL:', targetUrl);
         
         const { Browser } = await import('@capacitor/browser');
+        console.log('[FIREBASE AUDIT] Step E: Triggering system browser window to auth portal...');
         await Browser.open({ url: targetUrl });
         
         // Add automatic 3-minute failsafe timeouts
@@ -243,7 +257,7 @@ export default function ProfileTab({
         }, 180000);
         
       } catch (mobileErr: any) {
-        console.error('Mobile authentication handshake startup failed:', mobileErr);
+        console.error('[FIREBASE AUDIT] Step B/D Fail: Mobile authentication startup exception:', mobileErr);
         setLoginError('Could not launch mobile browser authentication. Please try again.');
         setAuthLoading(false);
       }

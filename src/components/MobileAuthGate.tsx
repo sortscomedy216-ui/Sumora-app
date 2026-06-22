@@ -14,6 +14,9 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [fbErrorCode, setFbErrorCode] = useState<string | null>(null);
+  const [fbErrorMessage, setFbErrorMessage] = useState<string | null>(null);
+  const [setDocStatus, setSetDocStatus] = useState<'idle' | 'pending' | 'success' | 'failed'>('idle');
 
   useEffect(() => {
     if (!isRealFirebase || !auth) {
@@ -23,23 +26,44 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
 
     // Monitor auth state changes. If they are already authenticated or sign in successfully:
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      console.log("[FIREBASE AUDIT] onAuthStateChanged caught state. user is:", user ? user.email || user.uid : "null");
       if (user) {
         setUserProfile(user);
         try {
           setLoading(true);
+          setSetDocStatus('pending');
+          console.log("[FIREBASE AUDIT] Step 4: Writing session to auth_polls collection. SessionId:", sessionId);
           // Write auth state to shared polls collection
           await setDoc(doc(db, 'auth_polls', sessionId), {
             uid: user.uid,
-            displayName: user.displayName,
-            email: user.email,
-            photoURL: user.photoURL,
+            displayName: user.displayName || 'Sumora Explorer',
+            email: user.email || '',
+            photoURL: user.photoURL || '',
             timestamp: new Date()
           });
+          console.log("[FIREBASE AUDIT] Step 5: Session link document created successfully in Firestore. Success state true.");
           setSuccess(true);
+          setSetDocStatus('success');
           setLoading(false);
         } catch (err: any) {
-          console.error("Error setting mobile auth poll document:", err);
-          setError("Failed to synchronize authentication. Please try again.");
+          console.error("[FIREBASE AUDIT] Step 4 Fail: Failed writing state to auth_polls document:", err);
+          console.error("[FIREBASE AUDIT] Error details:", {
+            message: err?.message,
+            code: err?.code,
+            name: err?.name,
+            stack: err?.stack
+          });
+          setFbErrorCode(err?.code || 'N/A');
+          setFbErrorMessage(err?.message || 'N/A');
+          setSetDocStatus('failed');
+
+          let readableError = "Failed to synchronize authentication. Please verify security rules or database connectivity.";
+          if (err?.code === "permission-denied") {
+            readableError = `Firestore Write Permission Denied (code: ${err.code}). Please verify that firestore.rules matches 'match /auth_polls/{sessionId}' allowing public writes, and that it has been deployed.`;
+          } else if (err?.message) {
+            readableError = `Firestore Write Fail: ${err.message} (code: ${err?.code || 'unknown'})`;
+          }
+          setError(readableError);
           setLoading(false);
         }
       } else {
@@ -52,6 +76,7 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
 
   const handleLogin = async () => {
     if (!isRealFirebase || !auth || !googleProvider) {
+      console.error("[FIREBASE AUDIT] Triggered Google login but Firebase configuration is missing / unavailable.");
       setError("Firebase parameters not initialized. Unable to connect.");
       return;
     }
@@ -59,13 +84,19 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
     try {
       setLoading(true);
       setError(null);
+      setFbErrorCode(null);
+      setFbErrorMessage(null);
+      setSetDocStatus('idle');
+      console.log("[FIREBASE AUDIT] Step 1: User tapped secure Sign In. Launching google popup login...");
       const result = await signInWithPopup(auth, googleProvider);
       if (result.user) {
+        console.log("[FIREBASE AUDIT] Step 2: Google Authentication successful! User:", result.user.email);
         // Doc setter will trigger inside the onAuthStateChanged effect
-        console.log("Logged in successfully in mobile browser session!");
       }
     } catch (err: any) {
-      console.error("Browser login popup error:", err);
+      console.error("[FIREBASE AUDIT] Step 1 Fail: Popup login error caught:", err);
+      setFbErrorCode(err?.code || 'N/A');
+      setFbErrorMessage(err?.message || 'N/A');
       setError(err?.message || "Google Authentication popup failed. Please try again.");
       setLoading(false);
     }
@@ -160,6 +191,43 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
           <span className="text-[9px] font-semibold text-zinc-500 font-mono tracking-wide">
             AES-256 SECURE HANDSHAKE ACTIVE
           </span>
+        </div>
+      </div>
+
+      {/* Real-time Diagnostics Terminal */}
+      <div className="w-full max-w-sm p-5 bg-zinc-900 border border-zinc-850 rounded-2xl shadow-xl mt-4 text-left font-mono text-[10px] space-y-2.5">
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
+          <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+            Diagnostic Console
+          </span>
+          <span className={`w-2 h-2 rounded-full ${isRealFirebase ? "bg-emerald-400" : "bg-red-400 animate-pulse"}`} />
+        </div>
+        
+        <div className="space-y-1 text-zinc-400 font-mono">
+          <div><span className="text-zinc-650">sessionId:</span> <span className="text-zinc-200 select-all break-all">{sessionId}</span></div>
+          <div><span className="text-zinc-650">firebase_ready:</span> <span className={isRealFirebase ? "text-emerald-400 font-semibold" : "text-yellow-500 font-semibold"}>{isRealFirebase ? "YES (True)" : "NO (False)"}</span></div>
+          <div><span className="text-zinc-650">user_profile_exists:</span> <span className={userProfile ? "text-emerald-400 font-semibold" : "text-zinc-500"}>{userProfile ? "YES" : "NO"}</span></div>
+          <div><span className="text-zinc-650">user.uid:</span> <span className="text-zinc-300 break-all select-all">{userProfile?.uid || "null"}</span></div>
+          <div><span className="text-zinc-650">user.email:</span> <span className="text-zinc-300 break-all select-all">{userProfile?.email || "null"}</span></div>
+          <div><span className="text-zinc-650">success_state:</span> <span className="text-zinc-300">{success ? "true" : "false"}</span></div>
+          <div><span className="text-zinc-650">loading_state:</span> <span className="text-zinc-300">{loading ? "true" : "false"}</span></div>
+          <div><span className="text-zinc-650">error_state:</span> <span className={error ? "text-red-400 font-medium break-all" : "text-zinc-500"}>{error || "null"}</span></div>
+          
+          <div className="border-t border-zinc-800/60 my-2 pt-2" />
+          
+          <div>
+            <span className="text-zinc-650">setDocStatus (auth_polls):</span>{" "}
+            <span className={
+              setDocStatus === 'success' ? "text-emerald-400 font-bold" :
+              setDocStatus === 'pending' ? "text-yellow-400 font-bold animate-pulse" :
+              setDocStatus === 'failed' ? "text-red-400 font-bold" : "text-zinc-500"
+            }>
+              {setDocStatus.toUpperCase()}
+            </span>
+          </div>
+
+          <div><span className="text-zinc-650">firebase_err_code:</span> <span className="text-red-400 font-bold break-all">{fbErrorCode || "none"}</span></div>
+          <div><span className="text-zinc-650">firebase_err_msg:</span> <span className="text-red-400 font-medium break-words leading-tight block mt-0.5 max-h-[80px] overflow-y-auto bg-zinc-950 p-1.5 rounded border border-zinc-850 select-all">{fbErrorMessage || "none"}</span></div>
         </div>
       </div>
 
