@@ -709,12 +709,28 @@ export default function App() {
 
               const docRef = doc(db, 'admins', firebaseUser.uid);
               const docSnap = await getDoc(docRef);
-              if (docSnap.exists() && docSnap.data()?.role === 'admin') {
+              const exists = docSnap.exists();
+              const dData = exists ? docSnap.data() : null;
+              const rValue = dData?.role || 'none';
+
+              if (exists && rValue === 'admin') {
                 isAdminValue = true;
-                console.log('Admin access verified for uid:', firebaseUser.uid);
               }
+
+              console.log("[ADMIN_AUDIT] Authentication observer evaluation:");
+              console.log("AUTH_UID=" + firebaseUser.uid);
+              console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
+              console.log("DOC_EXISTS=" + exists);
+              console.log("ROLE_VALUE=" + rValue);
+              console.log("IS_ADMIN_RESULT=" + isAdminValue);
             } catch (err: any) {
               console.log('Firestore administrative collection check bypassed silently for uid:', firebaseUser.uid, err?.message);
+              console.log("[ADMIN_AUDIT] Error during authentication observer evaluation:");
+              console.log("AUTH_UID=" + firebaseUser.uid);
+              console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
+              console.log("DOC_EXISTS=false");
+              console.log("ROLE_VALUE=none");
+              console.log("IS_ADMIN_RESULT=false");
             }
           }
           const userObj: User = {
@@ -984,11 +1000,28 @@ export default function App() {
 
         const docRef = doc(db, 'admins', user.uid);
         const docSnap = await getDoc(docRef);
-        if (docSnap.exists() && docSnap.data()?.role === 'admin') {
+        const exists = docSnap.exists();
+        const dData = exists ? docSnap.data() : null;
+        const rValue = dData?.role || 'none';
+
+        if (exists && rValue === 'admin') {
           isAdminValue = true;
         }
+
+        console.log("[ADMIN_AUDIT] Custom login handler evaluation:");
+        console.log("AUTH_UID=" + user.uid);
+        console.log("ADMIN_DOC_PATH=admins/" + user.uid);
+        console.log("DOC_EXISTS=" + exists);
+        console.log("ROLE_VALUE=" + rValue);
+        console.log("IS_ADMIN_RESULT=" + isAdminValue);
       } catch (err: any) {
         console.log('Firestore user/admin login configuration check bypassed silently for uid:', user.uid, err?.message);
+        console.log("[ADMIN_AUDIT] Error during custom login handler evaluation:");
+        console.log("AUTH_UID=" + user.uid);
+        console.log("ADMIN_DOC_PATH=admins/" + user.uid);
+        console.log("DOC_EXISTS=false");
+        console.log("ROLE_VALUE=none");
+        console.log("IS_ADMIN_RESULT=false");
       }
       setCurrentUser({ ...user, isAdmin: isAdminValue });
     } else {

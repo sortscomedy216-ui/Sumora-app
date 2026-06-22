@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { auth, db, googleProvider, isRealFirebase } from '../firebase';
-import { signInWithPopup, onAuthStateChanged } from 'firebase/auth';
+import { signInWithPopup, onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { ShieldCheck, Chrome, LogIn, Sparkles, Check, AlertCircle } from 'lucide-react';
 import SumoraLogo from './SumoraLogo';
@@ -87,7 +87,21 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
       setFbErrorCode(null);
       setFbErrorMessage(null);
       setSetDocStatus('idle');
-      console.log("[FIREBASE AUDIT] Step 1: User tapped secure Sign In. Launching google popup login...");
+
+      // Force sign-out before triggering next sign-in to prevent auto-reusing credentials
+      try {
+        await signOut(auth);
+        console.log("[FIREBASE AUDIT] Pre-login session signed out successfully.");
+      } catch (soErr) {
+        console.warn("[FIREBASE AUDIT] Pre-login signout warning:", soErr);
+      }
+
+      // Configure Google Auth provider to always force Google Account selection
+      googleProvider.setCustomParameters({
+        prompt: 'select_account'
+      });
+
+      console.log("[FIREBASE AUDIT] Step 1: User tapped secure Sign In. Launching google popup login with forced select_account prompt...");
       const result = await signInWithPopup(auth, googleProvider);
       if (result.user) {
         console.log("[FIREBASE AUDIT] Step 2: Google Authentication successful! User:", result.user.email);

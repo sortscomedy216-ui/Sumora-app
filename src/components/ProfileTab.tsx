@@ -271,7 +271,20 @@ export default function ProfileTab({
     }
 
     try {
-      console.log('Initiating Google Login via popup...');
+      // Force sign-out before triggering key authentication to prevent auto-reusing credentials
+      try {
+        await signOut(auth);
+        console.log('[FIREBASE AUDIT] Pre-login web session signed out successfully.');
+      } catch (soErr) {
+        console.warn('[FIREBASE AUDIT] Pre-login web signout error bypassed:', soErr);
+      }
+
+      // Configure Google Auth provider to always force Google Account selection
+      googleProvider.setCustomParameters({
+        prompt: 'select_account'
+      });
+
+      console.log('Initiating Google Login via popup with forced select_account prompt...');
       const result = await signInWithPopup(auth, googleProvider);
       if (result.user) {
         const userObj: User = {
