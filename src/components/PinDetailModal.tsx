@@ -384,20 +384,7 @@ export default function PinDetailModal({
   const relatedPins = getScoredRecommendations().slice(0, 10);
 
   const getShareUrl = (): string => {
-    const envUrl = import.meta.env.VITE_APP_URL;
-    let base = window.location.origin;
-    let pathname = window.location.pathname || '/';
-    if (!pathname.endsWith('/')) pathname += '/';
-
-    if (envUrl && envUrl.trim() !== '') {
-      base = envUrl.trim();
-    } else if (base.includes('localhost') || base.includes('capacitor://') || base.startsWith('file://')) {
-      base = 'https://sumora.vedoworld.in'; // professional production shareable fallback
-    } else {
-      base = base.replace(/\/$/, '') + pathname;
-    }
-    base = base.replace(/\/$/, '');
-    return `${base}/?pin=${pin.id}`;
+    return `https://sumora.vedoworld.in/?pin=${pin.id}`;
   };
 
   const handleToggleLike = () => {

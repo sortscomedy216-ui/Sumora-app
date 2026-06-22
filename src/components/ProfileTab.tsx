@@ -75,6 +75,8 @@ export default function ProfileTab({
   const [newCategoryTyped, setNewCategoryTyped] = useState('');
 
   const [authLoading, setAuthLoading] = useState(false);
+  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [isCheckingUser, setIsCheckingUser] = useState(false);
 
   // Username update states
   const [isEditingUsername, setIsEditingUsername] = useState(false);
@@ -203,6 +205,11 @@ export default function ProfileTab({
             const data = snapshot.data();
             if (data && data.uid) {
               console.log('[FIREBASE AUDIT] Step G: Valid synchronization user info loaded. Processing login for:', data.email);
+              
+              // Enter checking user state while closing the browser and applying login state
+              setIsCheckingUser(true);
+              setAuthLoading(false);
+
               const userObj: User = {
                 uid: data.uid,
                 displayName: data.displayName,
@@ -218,8 +225,12 @@ export default function ProfileTab({
               console.log('[FIREBASE AUDIT] Step H: session synchronized successfully! Closing system browser...');
               
               // Close native browser window dynamically
-              const { Browser } = await import('@capacitor/browser');
-              await Browser.close();
+              try {
+                const { Browser } = await import('@capacitor/browser');
+                await Browser.close();
+              } catch (browserErr) {
+                console.warn("Could not natively close Browser:", browserErr);
+              }
               
               try {
                 console.log('[FIREBASE AUDIT] Step I: Cleaning up temporary auth_polls coordinator document.');
@@ -229,7 +240,14 @@ export default function ProfileTab({
               }
               
               unsubscribePoll();
-              setAuthLoading(false);
+              
+              // Trigger highly visible "LOGIN successful" popup toast
+              setSuccessToast("LOGIN successful");
+              setTimeout(() => {
+                setSuccessToast(null);
+              }, 5000);
+              
+              setIsCheckingUser(false);
             }
           }
         }, (error) => {
@@ -272,6 +290,8 @@ export default function ProfileTab({
     }
 
     try {
+      setIsCheckingUser(true);
+      
       // Force sign-out before triggering key authentication to prevent auto-reusing credentials
       try {
         await signOut(auth);
@@ -296,6 +316,12 @@ export default function ProfileTab({
         };
         onLogin(userObj);
         console.log('Firebase Google auth successful:', result.user.email);
+        
+        // Trigger highly visible "LOGIN successful" popup toast
+        setSuccessToast("LOGIN successful");
+        setTimeout(() => {
+          setSuccessToast(null);
+        }, 5000);
       }
     } catch (err: any) {
       console.error('Firebase Auth error context details:', err);
@@ -318,6 +344,8 @@ export default function ProfileTab({
           setLoginError(null);
         }, 6000);
       }
+    } finally {
+      setIsCheckingUser(false);
     }
   };
 
@@ -492,7 +520,27 @@ export default function ProfileTab({
   return (
     <div className={!currentUser ? "w-full max-w-sm mx-auto h-[calc(100vh-140px)] flex flex-col justify-center items-center overflow-hidden text-white" : "w-full max-w-5xl mx-auto py-6 px-4 text-white min-h-[75vh]"}>
       <AnimatePresence>
-        {!currentUser ? (
+        {(isCheckingUser || authLoading) ? (
+          /* PRECISE VERIFICATION CHECKING SCREEN */
+          <motion.div
+            key="checking-card"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            className="flex flex-col items-center justify-center text-center w-full max-w-sm mx-auto bg-zinc-900/60 p-8 rounded-3xl border border-zinc-800 shadow-2xl overflow-hidden min-h-[300px]"
+          >
+            <div className="relative mb-6">
+              <SumoraLogo className="w-16 h-16 animate-pulse" />
+              <div className="absolute inset-0 rounded-full border-4 border-t-white border-zinc-850 animate-spin pointer-events-none" />
+            </div>
+            <h3 className="text-xl font-black tracking-tight text-white font-sans">
+              Checking details...
+            </h3>
+            <p className="text-zinc-400 text-xs font-sans tracking-wide mt-2 leading-relaxed max-w-[245px] mx-auto">
+              Verifying user profile and loading database credentials. Just a microsecond.
+            </p>
+          </motion.div>
+        ) : !currentUser ? (
           /* LOGIN PROMPT SCREEN */
           <motion.div
             initial={{ opacity: 0, y: 12 }}
@@ -1294,6 +1342,30 @@ export default function ProfileTab({
                 ))}
               </div>
             )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Toast Alert pop-up */}
+      <AnimatePresence>
+        {successToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -40, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            className="fixed top-6 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3.5 bg-emerald-950/95 border border-emerald-500/30 backdrop-blur-md rounded-2xl flex items-center gap-3 shadow-2xl shadow-emerald-950/40 text-left min-w-[280px]"
+          >
+            <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center shrink-0">
+              <Check className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-black tracking-wider text-emerald-300 uppercase font-sans">
+                {successToast}
+              </p>
+              <p className="text-[9px] text-emerald-400 font-medium font-sans">
+                Welcome back to Sumora!
+              </p>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

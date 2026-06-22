@@ -142,6 +142,9 @@ if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
     auth = getAuth(app);
     db = getFirestore(app);
     googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({
+      prompt: 'select_account'
+    });
     isRealFirebase = true;
     console.log('[FIREBASE AUDIT] Firebase successfully initialized! isRealFirebase = true');
   } catch (err) {
