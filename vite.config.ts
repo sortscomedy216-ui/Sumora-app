@@ -21,6 +21,12 @@ try {
       fs.mkdirSync(publicDir, { recursive: true });
     }
     fs.copyFileSync(srcLogo, path.resolve(publicDir, 'logo_drive.png'));
+
+    // Convert to Base64 and write src/logo_base64.ts for absolute cross-platform inline loading
+    const logoBuffer = fs.readFileSync(srcLogo);
+    const base64String = logoBuffer.toString('base64');
+    const tsContent = `export const LOGO_BASE64 = "data:image/png;base64,${base64String}";\n`;
+    fs.writeFileSync(path.resolve(__dirname, 'src/logo_base64.ts'), tsContent);
   }
 } catch (err) {
   console.error('[Vite Config] Non-blocking asset sync warning:', err);
