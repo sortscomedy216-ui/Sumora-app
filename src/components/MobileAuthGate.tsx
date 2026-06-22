@@ -44,6 +44,15 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
   }, [success]);
 
   useEffect(() => {
+    if (isRealFirebase && auth) {
+      console.log("[FIREBASE AUDIT] MobileAuthGate mounted - pre-clearing any stale secure browser sessions.");
+      signOut(auth).catch((err) => {
+        console.warn("[FIREBASE AUDIT] Pre-clear session warning:", err);
+      });
+    }
+  }, []);
+
+  useEffect(() => {
     if (!isRealFirebase || !auth) {
       setError("Firebase unconfigured.");
       return;

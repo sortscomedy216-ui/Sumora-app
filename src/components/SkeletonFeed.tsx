@@ -74,7 +74,7 @@ export default function SkeletonFeed() {
       </header>
 
       {/* Main Skeleton Masonry Cards Feed Area */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-8">
         <div 
           className="grid gap-4 items-start w-full"
           style={{
@@ -103,15 +103,6 @@ export default function SkeletonFeed() {
           ))}
         </div>
       </main>
-
-      {/* Aesthetic bottom bar suggestion just to keep it beautifully pinned */}
-      <footer className="fixed bottom-0 left-0 right-0 py-4 px-6 bg-black/90 backdrop-blur-md border-t border-zinc-900/60 text-center text-[10px] uppercase tracking-widest text-zinc-500 font-mono select-none">
-        <div className="flex items-center justify-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-          <span>Synchronizing Creative Inspiration Workspace Assets...</span>
-        </div>
-      </footer>
-
     </div>
   );
 }

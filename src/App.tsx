@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings } from 'lucide-react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw } from 'lucide-react';
 import { Pin, User } from './types';
 import { INITIAL_PINS, CATEGORIES } from './data';
 import Splash from './components/Splash';
@@ -26,14 +26,42 @@ import MobileAuthGate from './components/MobileAuthGate';
 import StableMasonryGrid from './components/StableMasonryGrid';
 import SkeletonFeed from './components/SkeletonFeed';
 
+const getDocSectionFromHash = (hash: string) => {
+  const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
+  if (cleanHash === 'privacy-policy' || cleanHash === 'privacy_policy' || cleanHash === 'privacy') return 'privacy_policy';
+  if (cleanHash === 'terms-of-service' || cleanHash === 'terms_of_service' || cleanHash === 'terms' || cleanHash === 'conditions') return 'terms';
+  if (cleanHash === 'faq' || cleanHash === 'help' || cleanHash === 'faq-page') return 'help_faq';
+  if (cleanHash === 'support' || cleanHash === 'contact') return 'help_support';
+  if (cleanHash === 'developer' || cleanHash === 'dev') return 'about_dev';
+  if (cleanHash === 'website' || cleanHash === 'web') return 'about_web';
+  if (cleanHash === 'version') return 'about_version';
+  return null;
+};
+
 export default function App() {
   const isMobileApk = typeof window !== 'undefined' && (
     window.location.origin.includes('capacitor://') || 
     (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
   );
 
-  const [showSplash, setShowSplash] = useState(true);
-  const [isInitiallyLoading, setIsInitiallyLoading] = useState(true);
+  const [showSplash, setShowSplash] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      if (getDocSectionFromHash(window.location.hash)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const [isInitiallyLoading, setIsInitiallyLoading] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      if (getDocSectionFromHash(window.location.hash)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
   const [activeTab, setActiveTab] = useState<'home' | 'search' | 'profile'>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -65,6 +93,86 @@ export default function App() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
+  // Pull to refresh states
+  const [pullY, setPullY] = useState(0);
+  const [isPulling, setIsPulling] = useState(false);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const pullStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const startPulling = (clientX: number, clientY: number) => {
+    if (window.scrollY === 0 && activeTab === 'home') {
+      pullStartRef.current = { x: clientX, y: clientY };
+    }
+  };
+
+  const movePulling = (clientX: number, clientY: number, preventFn?: () => void) => {
+    if (!pullStartRef.current || isManualRefreshing) return;
+
+    const diffX = clientX - pullStartRef.current.x;
+    const diffY = clientY - pullStartRef.current.y;
+
+    if (diffY > 0 && Math.abs(diffY) > Math.abs(diffX) && window.scrollY === 0) {
+      setIsPulling(true);
+      // Dampened elastical factor
+      const distance = Math.min(100, diffY * 0.35);
+      setPullY(distance);
+      if (distance > 10 && preventFn) {
+        preventFn();
+      }
+    }
+  };
+
+  const endPulling = async () => {
+    if (!pullStartRef.current) return;
+    pullStartRef.current = null;
+    setIsPulling(false);
+
+    if (pullY >= 60) {
+      setPullY(60); // Lock to active refresh state height
+      setIsManualRefreshing(true);
+      try {
+        await handleLoadInitialPins();
+      } catch (err) {
+        console.error('[Refresh] Failed to reload pins:', err);
+      } finally {
+        setTimeout(() => {
+          setIsManualRefreshing(false);
+          setPullY(0);
+        }, 800);
+      }
+    } else {
+      setPullY(0);
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    startPulling(e.touches[0].clientX, e.touches[0].clientY);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    movePulling(e.touches[0].clientX, e.touches[0].clientY, () => {
+      if (e.cancelable) e.preventDefault();
+    });
+  };
+
+  const handleTouchEnd = () => {
+    endPulling();
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    startPulling(e.clientX, e.clientY);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    movePulling(e.clientX, e.clientY, () => {
+      e.preventDefault();
+    });
+  };
+
+  const handleMouseUp = () => {
+    endPulling();
+  };
+
   useEffect(() => {
     const handleHashChange = () => {
       setUrlHash(window.location.hash);
@@ -72,18 +180,6 @@ export default function App() {
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
-
-  const getDocSectionFromHash = (hash: string) => {
-    const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
-    if (cleanHash === 'privacy-policy' || cleanHash === 'privacy_policy' || cleanHash === 'privacy') return 'privacy_policy';
-    if (cleanHash === 'terms-of-service' || cleanHash === 'terms_of_service' || cleanHash === 'terms' || cleanHash === 'conditions') return 'terms';
-    if (cleanHash === 'faq' || cleanHash === 'help' || cleanHash === 'faq-page') return 'help_faq';
-    if (cleanHash === 'support' || cleanHash === 'contact') return 'help_support';
-    if (cleanHash === 'developer' || cleanHash === 'dev') return 'about_dev';
-    if (cleanHash === 'website' || cleanHash === 'web') return 'about_web';
-    if (cleanHash === 'version') return 'about_version';
-    return null;
-  };
 
   // Load custom categories from localStorage or dynamic storage
   useEffect(() => {
@@ -507,7 +603,7 @@ export default function App() {
       // Implement a connection timeout race to prevent slow network blockups
       const fetchPromise = getDocs(q);
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('timeout')), 3500);
+        setTimeout(() => reject(new Error('timeout')), 10000);
       });
 
       const querySnapshot = await Promise.race([fetchPromise, timeoutPromise]);
@@ -1291,7 +1387,16 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between">
+    <div 
+      className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between overflow-x-hidden"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+    >
       
       {/* 1. APP NAVBAR HEADER */}
       <header className="sticky top-0 z-30 bg-zinc-950/85 backdrop-blur-md border-b border-zinc-900 py-4 px-4 sm:px-6">
@@ -1406,6 +1511,44 @@ export default function App() {
               exit={{ opacity: 0 }}
               className="space-y-6"
             >
+              {/* PULL TO REFRESH INTERACTIVE PROGRESS ENGINE */}
+              {(pullY > 0 || isManualRefreshing) && (
+                <motion.div 
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: pullY > 0 ? pullY : 56, opacity: 1 }}
+                  onClick={async () => {
+                    if (isManualRefreshing) return;
+                    setIsManualRefreshing(true);
+                    setPullY(60);
+                    try {
+                      await handleLoadInitialPins();
+                    } catch (e) {
+                      console.error(e);
+                    } finally {
+                      setTimeout(() => {
+                        setIsManualRefreshing(false);
+                        setPullY(0);
+                      }, 800);
+                    }
+                  }}
+                  className="w-full overflow-hidden flex items-center justify-center transition-all bg-zinc-950/20 border border-zinc-900 border-dashed rounded-2xl cursor-pointer p-1 active:scale-[0.99]"
+                >
+                  <div className="flex items-center gap-2.5 px-4.5 py-2 bg-zinc-900/90 border border-zinc-800 rounded-full shadow-2xl select-none hover:bg-zinc-850">
+                    <RefreshCw 
+                      className={`w-3.5 h-3.5 text-red-500 duration-100 ${isManualRefreshing ? 'animate-spin' : ''}`}
+                      style={{ transform: isManualRefreshing ? undefined : `rotate(${pullY * 5}deg)` }}
+                    />
+                    <span className="text-[10px] font-mono tracking-wider text-zinc-300 uppercase">
+                      {isManualRefreshing 
+                        ? 'Refreshing pins...' 
+                        : pullY >= 60 
+                          ? 'Release to load' 
+                          : 'Pull down or tap to refresh'
+                      }
+                    </span>
+                  </div>
+                </motion.div>
+              )}
               {/* Real-time description note indicator if filtered */}
               {(selectedCategory !== 'All' || searchQuery) && (
                 <div className="flex items-center justify-between p-3.5 bg-zinc-900/60 border border-zinc-850 rounded-2xl">
