@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw } from 'lucide-react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
 import { Pin, User } from './types';
 import { INITIAL_PINS, CATEGORIES } from './data';
 import Splash from './components/Splash';
@@ -18,7 +19,7 @@ import SettingsDrawer, {
   renderLightFaq, 
   renderLightSupport 
 } from './components/SettingsDrawer';
-import { auth, isRealFirebase, db, googleProvider } from './firebase';
+import { auth, isRealFirebase, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import { onAuthStateChanged, signOut, deleteUser, signInWithPopup } from 'firebase/auth';
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
@@ -75,6 +76,19 @@ export default function App() {
   // Custom Pins state (loaded from local state store)
   const [pins, setPins] = useState<Pin[]>([]);
   const [savedPinIds, setSavedPinIds] = useState<string[]>([]);
+
+  // Administrative Deleted Pins receipts synchronization
+  const [deletedPinIds, setDeletedPinIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('sumora_deleted_pin_ids');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const [isRetryingConnection, setIsRetryingConnection] = useState(false);
   
   // Infinite scrollpagination states
   const [visiblePinsCount, setVisiblePinsCount] = useState(20);
@@ -574,6 +588,8 @@ export default function App() {
 
   // 1. Initial Data Setup (with fully dynamic Firestore Paginated queries)
   const handleLoadInitialPins = async () => {
+    let currentDeletedIds = [...deletedPinIds];
+
     if (!isRealFirebase || !db) {
       // Load custom created pins (backup local representation)
       const localCustom = localStorage.getItem('sumora_custom_created_pins');
@@ -586,10 +602,12 @@ export default function App() {
           console.error(e);
         }
       }
-      setPins(loadedPins);
+      // Filter out deleted pins!
+      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id));
+      setPins(filtered);
       setHasMore(false);
-      console.log('[Feed] Initial 20 Posts Loaded');
-      console.log('[Feed] Posts Loaded Count:', loadedPins.length);
+      console.log('[Feed] Initial 20 Posts Loaded (Local Fallback)');
+      console.log('[Feed] Posts Loaded Count:', filtered.length);
       setTimeout(() => {
         setIsInitiallyLoading(false);
       }, 1800);
@@ -598,6 +616,24 @@ export default function App() {
 
     try {
       setIsLoadingMore(true);
+
+      // Try to fetch administrative deleted pins receipt registry from Firestore
+      try {
+        const deletedSnapshot = await getDocs(collection(db, 'deleted_pins'));
+        const firestoreDeletedIds = deletedSnapshot.docs.map(d => d.id);
+        if (firestoreDeletedIds.length > 0) {
+          console.log('[Firestore] Synced deleted pin receipt IDs:', firestoreDeletedIds);
+          setDeletedPinIds(prev => {
+            const next = [...new Set([...prev, ...firestoreDeletedIds])];
+            localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(next));
+            return next;
+          });
+          currentDeletedIds = [...new Set([...currentDeletedIds, ...firestoreDeletedIds])];
+        }
+      } catch (delErr) {
+        console.warn("Failed to fetch deleted_pins receipts from Firestore:", delErr);
+      }
+
       const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(20));
       
       // Implement a connection timeout race to prevent slow network blockups
@@ -634,7 +670,11 @@ export default function App() {
       setHasMore(querySnapshot.docs.length === 20);
 
       const combined = [...fbPins, ...INITIAL_PINS];
-      const unique = combined.filter((p, index, self) => 
+      
+      // Filter out deleted pins!
+      const filtered = combined.filter(p => !currentDeletedIds.includes(p.id));
+
+      const unique = filtered.filter((p, index, self) => 
         index === self.findIndex((t) => t.id === p.id)
       );
 
@@ -654,7 +694,10 @@ export default function App() {
           console.error(e);
         }
       }
-      setPins(loadedPins);
+      
+      // Filter out deleted pins
+      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id));
+      setPins(filtered);
       setHasMore(false);
     } finally {
       setIsLoadingMore(false);
@@ -705,7 +748,8 @@ export default function App() {
 
       setPins(prev => {
         const combined = [...prev, ...nextFB];
-        const unique = combined.filter((p, index, self) => 
+        const filtered = combined.filter(p => !deletedPinIds.includes(p.id));
+        const unique = filtered.filter((p, index, self) => 
           index === self.findIndex((t) => t.id === p.id)
         );
         console.log('[Feed] Posts Loaded Count:', unique.length);
@@ -731,6 +775,40 @@ export default function App() {
 
     handleLoadInitialPins();
   }, [isRealFirebase, db]);
+
+  const checkRealInternet = async (): Promise<boolean> => {
+    if (typeof navigator === 'undefined') return true;
+    return navigator.onLine;
+  };
+
+  useEffect(() => {
+    const handleOnline = async () => {
+      const liveStatus = await checkRealInternet();
+      if (liveStatus) {
+        setShowOfflineModal(false);
+      }
+    };
+    const handleOffline = () => {
+      setShowOfflineModal(true);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // Initial check right after splash is complete:
+    if (!showSplash) {
+      checkRealInternet().then(status => {
+        if (!status) {
+          setShowOfflineModal(true);
+        }
+      });
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [showSplash]);
 
   // Deep-link check to load and auto-select a specific shared post from URL parameter
   useEffect(() => {
@@ -1241,18 +1319,41 @@ export default function App() {
   };
 
   const handleDeletePin = async (pinId: string) => {
+    // 1. Filter out of active local list
     const updated = pins.filter(p => p.id !== pinId);
     setPins(updated);
+
+    // 2. Track in deleted list persistently so it never returns (critical for preloaded INITIAL_PINS)
+    setDeletedPinIds(prev => {
+      const next = [...new Set([...prev, pinId])];
+      localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(next));
+      return next;
+    });
+
     const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
     localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
 
-    if (isRealFirebase && db && currentUser) {
+    if (isRealFirebase && db) {
       try {
+        // Delete from 'posts' collection
         const docRef = doc(db, 'posts', pinId);
         await deleteDoc(docRef);
         console.log(`Successfully deleted post ${pinId} from Firestore 'posts' collection`);
-      } catch (err) {
+        
+        // Let's also record this pin ID in a general 'deleted_pins' collection so other clients / admin syncs can filter it out
+        try {
+          const deleteRecordRef = doc(db, 'deleted_pins', pinId);
+          await setDoc(deleteRecordRef, {
+            deletedAt: serverTimestamp(),
+            deletedBy: currentUser?.uid || 'unknown'
+          });
+          console.log(`Recorded deletion receipt for pin ${pinId} on Firestore`);
+        } catch (recErr) {
+          console.warn("Failed to write Firestore delete receipt (non-fatal):", recErr);
+        }
+      } catch (err: any) {
         console.log("Firestore delete failed (element might be local or permissions restricted):", err);
+        handleFirestoreError(err, OperationType.DELETE, `posts/${pinId}`);
       }
     }
   };
@@ -1374,12 +1475,20 @@ export default function App() {
     );
   }
 
+  const handleSplashComplete = async () => {
+    setShowSplash(false);
+    const status = await checkRealInternet();
+    if (!status) {
+      setShowOfflineModal(true);
+    }
+  };
+
   if (isMobileAuth && sessionId) {
     return <MobileAuthGate sessionId={sessionId} />;
   }
 
   if (showSplash) {
-    return <Splash onComplete={() => setShowSplash(false)} />;
+    return <Splash onComplete={handleSplashComplete} />;
   }
 
   if (isInitiallyLoading) {
@@ -2009,6 +2118,96 @@ export default function App() {
               </button>
             </motion.div>
           </>
+        )}
+      </AnimatePresence>
+
+      {/* 4. PROFESSIONAL GLASSMORPHIC NO INTERNET CONNECTION POPUP MODAL */}
+      <AnimatePresence>
+        {showOfflineModal && (
+          <div 
+            id="sumora-offline-modal" 
+            className="fixed inset-0 z-55 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 select-none animate-fadeIn"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 15 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 15 }}
+              transition={{ type: "spring", damping: 18 }}
+              className="bg-zinc-950 border border-zinc-800 p-7 rounded-3xl w-full max-w-sm text-center space-y-6 shadow-2xl relative overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Top ambient color ring glow */}
+              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-650 via-rose-500 to-amber-500" />
+              
+              <div className="pt-3">
+                <div className="w-16 h-16 bg-red-950/30 border border-red-900/30 rounded-full flex items-center justify-center mx-auto mb-4 animate-pulse">
+                  <WifiOff className="w-8 h-8 text-red-500" />
+                </div>
+                <h3 className="text-lg font-black text-white font-sans tracking-tight">No Internet Connection</h3>
+                <p className="text-[12px] text-zinc-400 font-sans mt-2.5 leading-relaxed">
+                  Sumora requires an active network connection to synchronize creative assets. Please review your cellular data or Wi-Fi settings and try again.
+                </p>
+              </div>
+
+              <div className="space-y-2.5 pt-2">
+                {/* 1. Retry Connection Button */}
+                <button
+                  type="button"
+                  id="offline-retry-button"
+                  onClick={async () => {
+                    if (isRetryingConnection) return;
+                    setIsRetryingConnection(true);
+                    
+                    // Allow 1.2s delay for a realistic loading feel
+                    await new Promise(resolve => setTimeout(resolve, 1200));
+                    const isOnlineNow = await checkRealInternet();
+                    
+                    setIsRetryingConnection(false);
+                    if (isOnlineNow) {
+                      setShowOfflineModal(false);
+                      // Successfully online - trigger feed load to sync feed nicely
+                      handleLoadInitialPins();
+                    } else {
+                      // Still no internet - show a gentle console message or alert
+                      console.log("[Connection Check] Internet remains unavailable.");
+                    }
+                  }}
+                  disabled={isRetryingConnection}
+                  className="w-full py-3.5 px-5 rounded-2xl bg-red-605 bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.98] disabled:opacity-50 shadow-lg shadow-red-950/20"
+                >
+                  {isRetryingConnection ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Reconnecting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Retry Connection</span>
+                    </>
+                  )}
+                </button>
+
+                {/* 2. Exit App Button */}
+                <button
+                  type="button"
+                  id="offline-exit-button"
+                  onClick={async () => {
+                    try {
+                      await CapApp.exitApp();
+                    } catch (err) {
+                      console.log("App exit denied on browser environment, redirecting:", err);
+                      // Web redirect fallback
+                      window.location.href = "about:blank";
+                    }
+                  }}
+                  className="w-full py-3.5 px-5 rounded-2xl bg-zinc-90 w bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 hover:border-zinc-700 text-zinc-300 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all"
+                >
+                  <span>Exit Application</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

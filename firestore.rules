@@ -48,6 +48,11 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
+    match /deleted_pins/{pinId} {
+      allow read: if true;
+      allow create, update, delete: if isAuthenticated();
+    }
+
     match /auth_polls/{sessionId} {
       allow read, create, update, delete: if true;
     }
