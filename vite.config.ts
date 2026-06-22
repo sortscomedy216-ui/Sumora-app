@@ -10,25 +10,20 @@ try {
   if (!fs.existsSync(assetsDir)) {
     fs.mkdirSync(assetsDir, { recursive: true });
   }
-  const srcLogo = path.resolve(__dirname, 'src/logo_drive.png');
+  const srcLogo = path.resolve(__dirname, 'logo.svg');
   if (fs.existsSync(srcLogo)) {
-    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon-only.png'));
-    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon.png'));
-    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash.png'));
-    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash-dark.png'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'logo.svg'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon-only.svg'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon.svg'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash.svg'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash-dark.svg'));
     
     // Ensure public folder copy exists for web favicon routing
     const publicDir = path.resolve(__dirname, 'public');
     if (!fs.existsSync(publicDir)) {
       fs.mkdirSync(publicDir, { recursive: true });
     }
-    fs.copyFileSync(srcLogo, path.resolve(publicDir, 'logo_drive.png'));
-
-    // Convert to Base64 and write src/logo_base64.ts for absolute cross-platform inline loading
-    const logoBuffer = fs.readFileSync(srcLogo);
-    const base64String = logoBuffer.toString('base64');
-    const tsContent = `export const LOGO_BASE64 = "data:image/png;base64,${base64String}";\n`;
-    fs.writeFileSync(path.resolve(__dirname, 'src/logo_base64.ts'), tsContent);
+    fs.copyFileSync(srcLogo, path.resolve(publicDir, 'logo.svg'));
   }
 } catch (err) {
   console.error('[Vite Config] Non-blocking asset sync warning:', err);
