@@ -18,7 +18,7 @@ export default function SumoraLogo({ className = "w-24 h-24", id }: SumoraLogoPr
         onError={(e) => {
           console.error("Sumora Logo failed to load even from base64 data URL");
         }}
-        className="w-full h-full object-cover select-none"
+        className="w-full h-full object-contain p-1.5 select-none"
         style={{ pointerEvents: 'none' }}
         referrerPolicy="no-referrer"
       />

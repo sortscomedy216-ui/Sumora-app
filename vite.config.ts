@@ -14,6 +14,8 @@ try {
   if (fs.existsSync(srcLogo)) {
     fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon-only.png'));
     fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'icon.png'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash.png'));
+    fs.copyFileSync(srcLogo, path.resolve(assetsDir, 'splash-dark.png'));
     
     // Ensure public folder copy exists for web favicon routing
     const publicDir = path.resolve(__dirname, 'public');
