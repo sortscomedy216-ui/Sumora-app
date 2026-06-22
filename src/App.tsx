@@ -17,6 +17,11 @@ import SumoraLogo from './components/SumoraLogo';
 import MobileAuthGate from './components/MobileAuthGate';
 
 export default function App() {
+  const isMobileApk = typeof window !== 'undefined' && (
+    window.location.origin.includes('capacitor://') || 
+    (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
+  );
+
   const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState<'home' | 'search' | 'profile'>('home');
   const [searchQuery, setSearchQuery] = useState('');
@@ -700,7 +705,8 @@ export default function App() {
                   username: firebaseUser.email ? firebaseUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
                   email: firebaseUser.email || '',
                   photoURL: firebaseUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-                  createdAt: serverTimestamp()
+                  createdAt: serverTimestamp(),
+                  hasSetCustomUsername: false // Flag to know if they set customized username!
                 });
                 console.log("User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
               } else {
@@ -742,8 +748,14 @@ export default function App() {
           };
           setCurrentUser(userObj);
         } else {
-          setCurrentUser(null);
-          setPermissionError(null);
+          // Keep persistent custom session if on mobile APK since native Firebase Auth does not exist locally
+          if (!isMobileApk) {
+            console.log("onAuthStateChanged triggered null user on web - clearing session.");
+            setCurrentUser(null);
+            setPermissionError(null);
+          } else {
+            console.log("onAuthStateChanged triggered null on mobile APK - preserving synced session.");
+          }
         }
       });
       return () => unsubscribe();
@@ -978,7 +990,7 @@ export default function App() {
   // 7. Login/Logout triggers
   const handleLoginUser = async (user: User) => {
     if (isRealFirebase && db && user) {
-      let isAdminValue = false;
+      let isAdminValue = user.isAdmin || false;
       try {
         // Sync user document
         const userRef = doc(db, 'users', user.uid);
@@ -991,7 +1003,8 @@ export default function App() {
             username: user.email ? user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
             email: user.email || '',
             photoURL: user.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-            createdAt: serverTimestamp()
+            createdAt: serverTimestamp(),
+            hasSetCustomUsername: false // Flag to know if they set customized username!
           });
           console.log("User Registered - doc created inside users/{uid} collection for:", user.uid);
         } else {
@@ -1021,7 +1034,7 @@ export default function App() {
         console.log("ADMIN_DOC_PATH=admins/" + user.uid);
         console.log("DOC_EXISTS=false");
         console.log("ROLE_VALUE=none");
-        console.log("IS_ADMIN_RESULT=false");
+        console.log("IS_ADMIN_RESULT=" + isAdminValue);
       }
       setCurrentUser({ ...user, isAdmin: isAdminValue });
     } else {
@@ -1038,6 +1051,7 @@ export default function App() {
         console.error('[Firebase Auth] Signout Failed:', err);
       }
     }
+    localStorage.removeItem('sumora_user');
     setCurrentUser(null);
     setPermissionError(null);
     setSavedPinIds([]);

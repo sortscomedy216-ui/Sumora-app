@@ -4,7 +4,7 @@ import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, 
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
 import { signInWithPopup, signOut, updateProfile } from 'firebase/auth';
-import { doc, getDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 
 interface ProfileTabProps {
@@ -130,14 +130,14 @@ export default function ProfileTab({
 
   useEffect(() => {
     if (currentUser) {
-      setTempUsername(currentUser.displayName || '');
+      setTempUsername(dbUserProfile?.name || currentUser.displayName || '');
       
-      // Auto-open username edit mode if displayName is missing
-      if (!currentUser.displayName) {
+      // Auto-open username edit mode if displayName is missing or is marked false in dbUserProfile (meaning a brand new user who needs customization)
+      if (!currentUser.displayName || (dbUserProfile && dbUserProfile.hasSetCustomUsername === false)) {
         setIsEditingUsername(true);
       }
     }
-  }, [currentUser]);
+  }, [currentUser, dbUserProfile]);
 
   useEffect(() => {
     try {
@@ -207,7 +207,8 @@ export default function ProfileTab({
                 uid: data.uid,
                 displayName: data.displayName,
                 email: data.email,
-                photoURL: data.photoURL
+                photoURL: data.photoURL,
+                isAdmin: data.isAdmin || false
               };
               
               // Persist login state inside localstorage for session persistence
@@ -298,7 +299,25 @@ export default function ProfileTab({
       }
     } catch (err: any) {
       console.error('Firebase Auth error context details:', err);
-      setLoginError(err?.message || 'Google Sign-In failed. Please try again.');
+      
+      const errCode = err?.code || '';
+      const errMsg = err?.message || '';
+      
+      if (
+        errCode === 'auth/popup-closed-by-user' || 
+        errCode === 'auth/cancelled-popup-request' ||
+        errMsg.includes('popup-closed-by-user') ||
+        errMsg.includes('cancelled-popup-request')
+      ) {
+        // Quietly fail or reset, do not show any warnings to the user
+        setLoginError(null);
+      } else {
+        setLoginError(err?.message || 'Google Sign-In failed. Please try again.');
+        // Auto-dismiss the error box after 6 seconds
+        setTimeout(() => {
+          setLoginError(null);
+        }, 6000);
+      }
     }
   };
 
@@ -310,6 +329,7 @@ export default function ProfileTab({
         console.error('Error signing out:', e);
       }
     }
+    localStorage.removeItem('sumora_user');
     onLogout();
   };
 
@@ -321,29 +341,39 @@ export default function ProfileTab({
     setIsSavingUsername(true);
     setUsernameMessage(null);
     try {
-      if (isRealFirebase && auth && auth.currentUser) {
-        // Update in active Firebase Auth database
-        await updateProfile(auth.currentUser, {
-          displayName: tempUsername.trim()
-        });
-        // Sync root state
-        onLogin({
-          ...currentUser!,
-          displayName: tempUsername.trim()
-        });
-        setIsEditingUsername(false);
-        setUsernameMessage("Username saved successfully in Firebase live auth!");
-        setTimeout(() => setUsernameMessage(null), 4000);
-      } else {
-        // Local sandbox fallback
-        onLogin({
-          ...currentUser!,
-          displayName: tempUsername.trim()
-        });
-        setIsEditingUsername(false);
-        setUsernameMessage("Username saved successfully in local session!");
-        setTimeout(() => setUsernameMessage(null), 4000);
+      const cleanedName = tempUsername.trim();
+      const generatedUsername = cleanedName.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      // 1. Sync User data to Firestore users/{uid}
+      if (isRealFirebase && db && currentUser) {
+        const userRef = doc(db, 'users', currentUser.uid);
+        await setDoc(userRef, {
+          name: cleanedName,
+          username: generatedUsername,
+          hasSetCustomUsername: true
+        }, { merge: true });
+        console.log("Successfully updated custom user profile inside users/{uid} in Firestore.");
       }
+
+      // 2. Update active Firebase Auth database if currentUser exists (e.g. on web)
+      if (isRealFirebase && auth && auth.currentUser) {
+        await updateProfile(auth.currentUser, {
+          displayName: cleanedName
+        });
+      }
+
+      // 3. Sync local state
+      const updatedUser = {
+        ...currentUser!,
+        displayName: cleanedName
+      };
+      // Save revised user back to localStorage for APK local persistence
+      localStorage.setItem('sumora_user', JSON.stringify(updatedUser));
+      onLogin(updatedUser);
+
+      setIsEditingUsername(false);
+      setUsernameMessage("Username saved successfully!");
+      setTimeout(() => setUsernameMessage(null), 4000);
     } catch (err: any) {
       console.error('Error updating profile displayName:', err);
       setUsernameMessage(`Error: ${err.message || String(err)}`);

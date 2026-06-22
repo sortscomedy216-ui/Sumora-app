@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { auth, db, googleProvider, isRealFirebase } from '../firebase';
 import { signInWithPopup, onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { ShieldCheck, Chrome, LogIn, Sparkles, Check, AlertCircle } from 'lucide-react';
 import SumoraLogo from './SumoraLogo';
 
@@ -18,6 +18,14 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
   const [fbErrorMessage, setFbErrorMessage] = useState<string | null>(null);
   const [setDocStatus, setSetDocStatus] = useState<'idle' | 'pending' | 'success' | 'failed'>('idle');
 
+  // Auto-trigger Google account chooser on load to remove friction entirely
+  useEffect(() => {
+    if (isRealFirebase && auth && !success && !loading && !error && !userProfile) {
+      console.log("[FIREBASE AUDIT] Auto-triggering login popup directly on mount...");
+      handleLogin();
+    }
+  }, [isRealFirebase, auth]);
+
   useEffect(() => {
     if (!isRealFirebase || !auth) {
       setError("Firebase unconfigured. Unable to process secure mobile login.");
@@ -32,13 +40,28 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
         try {
           setLoading(true);
           setSetDocStatus('pending');
-          console.log("[FIREBASE AUDIT] Step 4: Writing session to auth_polls collection. SessionId:", sessionId);
+
+          // Check if this user is in the admins collection in Firestore (runs securely browser-side)
+          let isAdminValue = false;
+          try {
+            const adminDocRef = doc(db, 'admins', user.uid);
+            const adminDocSnap = await getDoc(adminDocRef);
+            if (adminDocSnap.exists() && adminDocSnap.data()?.role === 'admin') {
+              isAdminValue = true;
+              console.log("[FIREBASE AUDIT] Admin access confirmed in browser-side check for:", user.uid);
+            }
+          } catch (adminErr: any) {
+            console.warn("[FIREBASE AUDIT] Pre-check admin verify bypassed on secure page:", adminErr?.message);
+          }
+
+          console.log("[FIREBASE AUDIT] Step 4: Writing session to auth_polls collection. SessionId:", sessionId, "isAdmin:", isAdminValue);
           // Write auth state to shared polls collection
           await setDoc(doc(db, 'auth_polls', sessionId), {
             uid: user.uid,
             displayName: user.displayName || 'Sumora Explorer',
             email: user.email || '',
             photoURL: user.photoURL || '',
+            isAdmin: isAdminValue,
             timestamp: new Date()
           });
           console.log("[FIREBASE AUDIT] Step 5: Session link document created successfully in Firestore. Success state true.");
@@ -109,10 +132,28 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
       }
     } catch (err: any) {
       console.error("[FIREBASE AUDIT] Step 1 Fail: Popup login error caught:", err);
-      setFbErrorCode(err?.code || 'N/A');
-      setFbErrorMessage(err?.message || 'N/A');
-      setError(err?.message || "Google Authentication popup failed. Please try again.");
       setLoading(false);
+      
+      const errCode = err?.code || '';
+      const errMsg = err?.message || '';
+      
+      // If the user canceled or closed the popup, fail quietly without blocking UI with ugly warnings
+      if (
+        errCode === 'auth/popup-closed-by-user' || 
+        errCode === 'auth/cancelled-popup-request' ||
+        errMsg.includes('popup-closed-by-user') ||
+        errMsg.includes('cancelled-popup-request')
+      ) {
+        setError(null);
+        setFbErrorCode(null);
+        setFbErrorMessage(null);
+      } else {
+        setFbErrorCode(err?.code || 'N/A');
+        setFbErrorMessage(err?.message || 'N/A');
+        setError("Google Authentication failed. Please verify connection and retry.");
+        // Clear non-critical errors after 4 seconds
+        setTimeout(() => setError(null), 4000);
+      }
     }
   };
 
@@ -152,20 +193,6 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
                 </p>
               </div>
             </div>
-          ) : error ? (
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-14 h-14 bg-red-500/10 border border-red-500/30 rounded-full flex items-center justify-center">
-                <AlertCircle className="w-6 h-6 text-red-400" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-bold text-sm text-red-400 font-sans">
-                  SYNCHRONIZATION ERROR
-                </h3>
-                <p className="text-[11px] text-zinc-450 leading-normal max-w-[260px]">
-                  Unable to complete login synchronization. Please try again.
-                </p>
-              </div>
-            </div>
           ) : loading ? (
             <div className="flex flex-col items-center gap-4">
               <div className="relative w-10 h-10">
@@ -192,6 +219,15 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
                 <LogIn className="w-4 h-4 text-zinc-800" />
                 <span>SIGN IN WITH GOOGLE</span>
               </button>
+
+              {error && (
+                <div className="p-3 bg-red-950/40 border border-red-900/30 rounded-xl mt-2 flex items-center gap-2 max-w-xs text-left animate-fade-in-up">
+                  <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                  <p className="text-[10px] text-zinc-400 font-sans leading-normal">
+                    {error}
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>
