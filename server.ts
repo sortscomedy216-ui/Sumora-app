@@ -88,19 +88,38 @@ async function startServer() {
 
       console.log(`[Admin Push API] Admin credentials confirmed for user: ${decodedToken.email || uid}`);
 
-      // 4. Query all user profiles to retrieve active FCM Tokens
-      const usersSnapshot = await adminDb.collection("users").get();
+      // 4. Query all active FCM Tokens from both 'users' and 'fcm_tokens' collections
       const activeTokens: string[] = [];
 
-      usersSnapshot.forEach((docSnap) => {
-        const userData = docSnap.data();
-        if (userData && userData.fcmToken) {
-          const token = String(userData.fcmToken).trim();
-          if (token !== "") {
-            activeTokens.push(token);
+      try {
+        const usersSnapshot = await adminDb.collection("users").get();
+        usersSnapshot.forEach((docSnap) => {
+          const userData = docSnap.data();
+          if (userData && userData.fcmToken) {
+            const token = String(userData.fcmToken).trim();
+            if (token !== "") {
+              activeTokens.push(token);
+            }
           }
-        }
-      });
+        });
+      } catch (err: any) {
+        console.warn("[Admin Push API] Non-fatal users collection query warning:", err?.message);
+      }
+
+      try {
+        const tokensSnapshot = await adminDb.collection("fcm_tokens").get();
+        tokensSnapshot.forEach((docSnap) => {
+          const tokenData = docSnap.data();
+          if (tokenData && tokenData.token) {
+            const token = String(tokenData.token).trim();
+            if (token !== "") {
+              activeTokens.push(token);
+            }
+          }
+        });
+      } catch (err: any) {
+        console.warn("[Admin Push API] Non-fatal fcm_tokens collection query warning:", err?.message);
+      }
 
       // Avoid duplicate targets to optimize delivery rates
       const uniqueTokens = [...new Set(activeTokens)];
@@ -108,7 +127,7 @@ async function startServer() {
       if (uniqueTokens.length === 0) {
         return res.json({
           success: true,
-          message: "No registered recipient FCM tokens found in Firestore 'users/'. Service was not contacted.",
+          message: "No registered recipient FCM tokens found in Firestore collections. Service was not contacted.",
           sentCount: 0,
           totalCount: 0
         });
@@ -187,12 +206,13 @@ async function startServer() {
         }
       }
 
-      // 6. ASYNC CLEANUP: Delete invalid/unregistered tokens from 'users' collections to prevent future overhead
+      // 6. ASYNC CLEANUP: Delete invalid/unregistered tokens from 'users' and 'fcm_tokens' collections to prevent future overhead
       if (multicastResults.unregisteredTokens.length > 0) {
         console.log(`[Admin Push API] Pruning ${multicastResults.unregisteredTokens.length} stale FCM tokens from Firestore...`);
         // Limit query batch lookups or iterate over them safely
         for (const deadToken of multicastResults.unregisteredTokens) {
           try {
+            // Unlink from users collection
             const querySnap = await adminDb
               .collection("users")
               .where("fcmToken", "==", deadToken)
@@ -204,6 +224,9 @@ async function startServer() {
                 fcmTokenUpdatedAt: FieldValue.serverTimestamp()
               });
             }
+
+            // Delete from fcm_tokens collection directly
+            await adminDb.collection("fcm_tokens").doc(deadToken).delete();
           } catch (cleanErr: any) {
             console.warn(`[Admin Push API] Failed to prune token (non-fatal):`, cleanErr?.message);
           }

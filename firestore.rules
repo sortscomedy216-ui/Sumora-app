@@ -56,5 +56,28 @@ service cloud.firestore {
     match /auth_polls/{sessionId} {
       allow read, create, update, delete: if true;
     }
+
+    match /fcm_tokens/{tokenId} {
+      // Prevent bulk harvesting or listing of other users' device subscription tokens
+      allow list: if false;
+
+      // Allow a client to fetch their own registration status if they know their specific token
+      allow get: if true;
+
+      // Allow guest or authenticated device registration ensuring integrity of the written payload:
+      // 1. The 'token' attribute must match the document path ID.
+      // 2. The 'platform' and 'app' fields must correspond to valid client namespaces.
+      // 3. The associated 'uid' must be null (for guest clients) or match the authenticated session UID.
+      allow create: if request.resource.data.token == tokenId
+                   && request.resource.data.platform == "android"
+                   && request.resource.data.app == "sumora"
+                   && (request.resource.data.uid == null || (isAuthenticated() && request.auth.uid == request.resource.data.uid));
+
+      // Allow secure dynamic updates (such as linking a user's UID to their token document upon post-login)
+      allow update: if request.resource.data.token == tokenId
+                   && request.resource.data.platform == "android"
+                   && request.resource.data.app == "sumora"
+                   && (request.resource.data.uid == null || (isAuthenticated() && request.auth.uid == request.resource.data.uid));
+    }
   }
 }

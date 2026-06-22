@@ -75,6 +75,19 @@
         "createdAt": { "type": "string" }
       },
       "required": ["uid", "postId", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FCM Device Token",
+      "description": "Dynamic device subscription tokens for push notifications mapped by FCM token safely",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" },
+        "uid": { "type": "string" },
+        "platform": { "type": "string" },
+        "app": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["token", "platform", "app", "createdAt"]
     }
   },
   "firestore": {
@@ -101,6 +114,10 @@
     "saved_posts/{uid_postId}": {
       "schema": "SavedPost",
       "description": "Saves associations tracking specific lists of boards cataloged by authentic users"
+    },
+    "fcm_tokens/{tokenId}": {
+      "schema": "FcmToken",
+      "description": "Registered FCM tokens for both guest and authenticated users for multicast broadcast delivery"
     }
   }
 }
