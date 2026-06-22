@@ -147,8 +147,8 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
                 <h3 className="font-bold text-sm text-red-400 font-sans">
                   SYNCHRONIZATION ERROR
                 </h3>
-                <p className="text-[11px] text-zinc-400 leading-normal max-w-[260px]">
-                  {error}
+                <p className="text-[11px] text-zinc-450 leading-normal max-w-[260px]">
+                  Unable to complete login synchronization. Please try again.
                 </p>
               </div>
             </div>
@@ -162,9 +162,6 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
                 <p className="text-[11px] text-zinc-350 font-medium font-sans animate-pulse">
                   Verifying credential channel...
                 </p>
-                <span className="text-[9px] font-mono text-zinc-500">
-                  ID: {sessionId.substring(12, 18)}
-                </span>
               </div>
             </div>
           ) : (
@@ -178,7 +175,7 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
                 onClick={handleLogin}
                 className="w-full py-3 px-5 bg-white hover:bg-zinc-200 text-black font-black text-xs rounded-xl cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-2.5 shadow-xl shadow-black/35 font-sans"
               >
-                <Chrome className="w-4 h-4" />
+                <LogIn className="w-4 h-4 text-zinc-800" />
                 <span>SIGN IN WITH GOOGLE</span>
               </button>
             </div>
@@ -186,48 +183,11 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
         </div>
 
         {/* Info footer */}
-        <div className="flex items-center gap-2 bg-zinc-950/60 border border-zinc-850/50 py-2 px-4 rounded-xl w-full justify-center">
+        <div className="flex items-center gap-2 bg-zinc-950/60 border border-zinc-800 py-2 px-4 rounded-xl w-full justify-center">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
           <span className="text-[9px] font-semibold text-zinc-500 font-mono tracking-wide">
             AES-256 SECURE HANDSHAKE ACTIVE
           </span>
-        </div>
-      </div>
-
-      {/* Real-time Diagnostics Terminal */}
-      <div className="w-full max-w-sm p-5 bg-zinc-900 border border-zinc-850 rounded-2xl shadow-xl mt-4 text-left font-mono text-[10px] space-y-2.5">
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
-          <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-            Diagnostic Console
-          </span>
-          <span className={`w-2 h-2 rounded-full ${isRealFirebase ? "bg-emerald-400" : "bg-red-400 animate-pulse"}`} />
-        </div>
-        
-        <div className="space-y-1 text-zinc-400 font-mono">
-          <div><span className="text-zinc-650">sessionId:</span> <span className="text-zinc-200 select-all break-all">{sessionId}</span></div>
-          <div><span className="text-zinc-650">firebase_ready:</span> <span className={isRealFirebase ? "text-emerald-400 font-semibold" : "text-yellow-500 font-semibold"}>{isRealFirebase ? "YES (True)" : "NO (False)"}</span></div>
-          <div><span className="text-zinc-650">user_profile_exists:</span> <span className={userProfile ? "text-emerald-400 font-semibold" : "text-zinc-500"}>{userProfile ? "YES" : "NO"}</span></div>
-          <div><span className="text-zinc-650">user.uid:</span> <span className="text-zinc-300 break-all select-all">{userProfile?.uid || "null"}</span></div>
-          <div><span className="text-zinc-650">user.email:</span> <span className="text-zinc-300 break-all select-all">{userProfile?.email || "null"}</span></div>
-          <div><span className="text-zinc-650">success_state:</span> <span className="text-zinc-300">{success ? "true" : "false"}</span></div>
-          <div><span className="text-zinc-650">loading_state:</span> <span className="text-zinc-300">{loading ? "true" : "false"}</span></div>
-          <div><span className="text-zinc-650">error_state:</span> <span className={error ? "text-red-400 font-medium break-all" : "text-zinc-500"}>{error || "null"}</span></div>
-          
-          <div className="border-t border-zinc-800/60 my-2 pt-2" />
-          
-          <div>
-            <span className="text-zinc-650">setDocStatus (auth_polls):</span>{" "}
-            <span className={
-              setDocStatus === 'success' ? "text-emerald-400 font-bold" :
-              setDocStatus === 'pending' ? "text-yellow-400 font-bold animate-pulse" :
-              setDocStatus === 'failed' ? "text-red-400 font-bold" : "text-zinc-500"
-            }>
-              {setDocStatus.toUpperCase()}
-            </span>
-          </div>
-
-          <div><span className="text-zinc-650">firebase_err_code:</span> <span className="text-red-400 font-bold break-all">{fbErrorCode || "none"}</span></div>
-          <div><span className="text-zinc-650">firebase_err_msg:</span> <span className="text-red-400 font-medium break-words leading-tight block mt-0.5 max-h-[80px] overflow-y-auto bg-zinc-950 p-1.5 rounded border border-zinc-850 select-all">{fbErrorMessage || "none"}</span></div>
         </div>
       </div>
 

@@ -1120,66 +1120,6 @@ export default function ProfileTab({
                 {dbUserProfile?.email || currentUser.email || 'explorer@sumora.in'}
               </p>
 
-              {/* If there is a Firestore Security Rules permission error */}
-              {permissionError === 'permission-denied' && (
-                <div className="w-full max-w-md p-4 bg-red-950/20 border border-red-900/50 rounded-2xl space-y-3 mb-6 text-left selection:bg-red-900 selection:text-white">
-                  <div className="flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="font-extrabold text-xs text-red-400 font-sans uppercase tracking-wider">
-                        Firestore Rules Setup Required
-                      </h4>
-                      <p className="text-[10px] text-zinc-300 leading-normal mt-1">
-                        Checking administrative privileges in the <code className="bg-zinc-950 text-zinc-100 px-1 py-0.5 rounded text-[9.5px]">/admins</code> Firestore collection was rejected with a <strong className="text-white">Missing or insufficient permissions</strong> error.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-900 space-y-2">
-                    <p className="text-[9.5px] font-mono text-zinc-400 leading-relaxed">
-                      💡 <span className="text-white font-bold">To fix this:</span> Please open your Firebase Console, head to the <strong className="text-white">Firestore Database ➔ Rules</strong> tab, and deploy these security rules:
-                    </p>
-                    <pre className="text-[8.5px] font-mono text-emerald-400 p-2.5 bg-zinc-900 border border-zinc-850 rounded-lg overflow-x-auto select-all leading-normal whitespace-pre">
-{`rules_version = '2';
-
-service cloud.firestore {
-  match /databases/{database}/documents {
-
-    match /admins/{uid} {
-      allow read: if request.auth != null;
-    }
-
-    match /users/{uid} {
-      allow read, write: if request.auth != null;
-    }
-
-    match /posts/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    match /categories/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    match /likes/{document=**} {
-      allow read, write: if request.auth != null;
-    }
-
-    match /saved_posts/{document=**} {
-      allow read, write: if request.auth != null;
-    }
-  }
-}`}
-                    </pre>
-                    <p className="text-[9px] text-zinc-500 font-sans italic">
-                      Tip: Double-click or click on the code above to select and copy. Once published in your console, reload this app and you will be able to perform admin operations seamlessly!
-                    </p>
-                  </div>
-                </div>
-              )}
-
               {/* Simple aesthetic bio stats showing live counts from Firestore */}
               <div className="flex items-center gap-6 py-2.5 px-6 bg-zinc-950/40 rounded-full border border-zinc-850 mb-6 text-zinc-300 font-mono text-xs">
                 <div>

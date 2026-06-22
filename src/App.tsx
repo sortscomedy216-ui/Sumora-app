@@ -713,12 +713,8 @@ export default function App() {
                 isAdminValue = true;
                 console.log('Admin access verified for uid:', firebaseUser.uid);
               }
-              setPermissionError(null);
             } catch (err: any) {
-              console.log('Firestore user registration check or administrative collection check is locked:', firebaseUser.uid);
-              if (err?.code === 'permission-denied' || String(err).toLowerCase().includes('permission-denied') || String(err).toLowerCase().includes('insufficient permissions')) {
-                setPermissionError('permission-denied');
-              }
+              console.log('Firestore administrative collection check bypassed silently for uid:', firebaseUser.uid, err?.message);
             }
           }
           const userObj: User = {
@@ -991,12 +987,8 @@ export default function App() {
         if (docSnap.exists() && docSnap.data()?.role === 'admin') {
           isAdminValue = true;
         }
-        setPermissionError(null);
       } catch (err: any) {
-        console.log('Firestore user/admin login configuration is locked:', user.uid);
-        if (err?.code === 'permission-denied' || String(err).toLowerCase().includes('permission-denied') || String(err).toLowerCase().includes('insufficient permissions')) {
-          setPermissionError('permission-denied');
-        }
+        console.log('Firestore user/admin login configuration check bypassed silently for uid:', user.uid, err?.message);
       }
       setCurrentUser({ ...user, isAdmin: isAdminValue });
     } else {
