@@ -26,6 +26,7 @@ import SumoraLogo from './components/SumoraLogo';
 import MobileAuthGate from './components/MobileAuthGate';
 import StableMasonryGrid from './components/StableMasonryGrid';
 import SkeletonFeed from './components/SkeletonFeed';
+import { initPushNotifications } from './utils/pushNotifications';
 
 const getDocSectionFromHash = (hash: string) => {
   const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
@@ -778,7 +779,20 @@ export default function App() {
 
   const checkRealInternet = async (): Promise<boolean> => {
     if (typeof navigator === 'undefined') return true;
-    return navigator.onLine;
+    if (!navigator.onLine) return false;
+    
+    // Instant live ping verification
+    try {
+      const res = await fetch('/api/health', { method: 'HEAD', cache: 'no-store' });
+      return res.ok;
+    } catch {
+      try {
+        await fetch('https://www.google.com', { mode: 'no-cors' });
+        return true;
+      } catch {
+        return false;
+      }
+    }
   };
 
   useEffect(() => {
@@ -786,6 +800,7 @@ export default function App() {
       const liveStatus = await checkRealInternet();
       if (liveStatus) {
         setShowOfflineModal(false);
+        handleLoadInitialPins();
       }
     };
     const handleOffline = () => {
@@ -800,6 +815,8 @@ export default function App() {
       checkRealInternet().then(status => {
         if (!status) {
           setShowOfflineModal(true);
+        } else {
+          setShowOfflineModal(false);
         }
       });
     }
@@ -809,6 +826,23 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, [showSplash]);
+
+  // Background auto-redirect network connection polling observer
+  useEffect(() => {
+    if (!showOfflineModal) return;
+
+    const intervalId = setInterval(async () => {
+      console.log("[Auto-Reconnect Poller] Checking network state...");
+      const isOnlineNow = await checkRealInternet();
+      if (isOnlineNow) {
+        console.log("[Auto-Reconnect Poller] Verified active connection. Closing modal & recovering feed.");
+        setShowOfflineModal(false);
+        handleLoadInitialPins();
+      }
+    }, 4500);
+
+    return () => clearInterval(intervalId);
+  }, [showOfflineModal]);
 
   // Deep-link check to load and auto-select a specific shared post from URL parameter
   useEffect(() => {
@@ -868,6 +902,64 @@ export default function App() {
     };
 
     checkUrlDeepLink();
+  }, [pins, isRealFirebase, db]);
+
+  // Push Notification Tap Event Listener to open deep-linked post details modal
+  useEffect(() => {
+    const handleOpenPostPush = async (e: Event) => {
+      const customEvent = e as CustomEvent;
+      const postId = customEvent.detail?.postId;
+      if (!postId) return;
+
+      console.log("[PushNotifications] Received global open-post-from-push event for postId:", postId);
+
+      // Check if we already have it in state
+      const matched = pins.find(p => p.id === postId);
+      if (matched) {
+        setSelectedPin(matched);
+        return;
+      }
+
+      // Otherwise fetch dynamically on demand
+      if (isRealFirebase && db) {
+        try {
+          const docRef = doc(db, 'posts', postId);
+          const docSnap = await getDoc(docRef);
+          if (docSnap.exists()) {
+            const data = docSnap.data();
+            const pinObj: Pin = {
+              id: docSnap.id,
+              title: data.title || '',
+              description: data.caption || data.description || '',
+              imageUrl: data.imageUrl || '',
+              category: data.category || 'All',
+              tags: data.tags || [],
+              likesCount: data.likesCount || 0,
+              comments: data.comments || [],
+              author: data.author || {
+                name: 'System Admin',
+                avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+              },
+              aspectRatio: data.aspectRatio || 'aspect-[3/4]',
+              createdAt: data.createdAt
+            };
+
+            setPins(prev => {
+              if (!prev.some(p => p.id === pinObj.id)) {
+                return [pinObj, ...prev];
+              }
+              return prev;
+            });
+            setSelectedPin(pinObj);
+          }
+        } catch (fetchErr) {
+          console.error("[PushNotifications-Fetch] Failed to retrieve deep linked post:", fetchErr);
+        }
+      }
+    };
+
+    window.addEventListener('open-post-from-push', handleOpenPostPush);
+    return () => window.removeEventListener('open-post-from-push', handleOpenPostPush);
   }, [pins, isRealFirebase, db]);
 
   // 2. Real-time User Likes map state
@@ -975,6 +1067,9 @@ export default function App() {
             isAdmin: isAdminValue
           };
           setCurrentUser(userObj);
+          
+          // Request and register push notifications on device with Firestore sync
+          initPushNotifications(firebaseUser.uid);
         } else {
           // Keep persistent custom session if on mobile APK since native Firebase Auth does not exist locally
           if (!isMobileApk) {

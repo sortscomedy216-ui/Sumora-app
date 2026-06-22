@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft } from 'lucide-react';
+import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send } from 'lucide-react';
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
 import { signInWithPopup, signOut, updateProfile } from 'firebase/auth';
@@ -52,6 +52,73 @@ export default function ProfileTab({
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminNotification, setAdminNotification] = useState<string | null>(null);
+
+  // Production FCM Admin Console states
+  const [pushTitle, setPushTitle] = useState('');
+  const [pushMessage, setPushMessage] = useState('');
+  const [pushImageUrl, setPushImageUrl] = useState('');
+  const [pushPostId, setPushPostId] = useState('');
+  const [sendingPush, setSendingPush] = useState(false);
+  const [pushResult, setPushResult] = useState<{ success: boolean; message: string } | null>(null);
+
+  // Send Broadcast Push Notification API Call
+  const handleSendFcmBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pushTitle.trim() || !pushMessage.trim()) return;
+
+    setSendingPush(true);
+    setPushResult(null);
+
+    try {
+      if (!isRealFirebase || !auth.currentUser) {
+        throw new Error("Active administrator session not found on real Firebase.");
+      }
+
+      // Retrieve verified ID Token from Firebase authentication
+      const idToken = await auth.currentUser.getIdToken();
+
+      console.log("[FCM Admin Console] Disbursing FCM payload. Preparing backend proxy request...");
+      const response = await fetch("/api/send-notification", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          title: pushTitle.trim(),
+          message: pushMessage.trim(),
+          imageUrl: pushImageUrl.trim() || undefined,
+          postId: pushPostId || undefined
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Broadcast compilation or transmission error.");
+      }
+
+      setPushResult({
+        success: true,
+        message: data.message || `FCM Broadcast successfully dispatched to users.`
+      });
+
+      // Clear fields on success
+      setPushTitle('');
+      setPushMessage('');
+      setPushImageUrl('');
+      setPushPostId('');
+
+    } catch (err: any) {
+      console.error("[FCM Broadcast Fail] Error:", err?.message);
+      setPushResult({
+        success: false,
+        message: err?.message || "Internal transmission failure. Check console for details."
+      });
+    } finally {
+      setSendingPush(false);
+    }
+  };
 
   // Inline Pin Editors inside Admin Console
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
@@ -923,6 +990,120 @@ export default function ProfileTab({
                     ) : (
                       <>
                         <Plus className="w-3.5 h-3.5 stroke-[3px]" /> Publish Pin
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* BROADCAST PUSH NOTIFICATION (FCM) FORM */}
+            <div className="p-6 bg-zinc-950 border border-zinc-900 rounded-2xl space-y-4 shadow-xl">
+              <div className="border-b border-zinc-900 pb-2 flex items-center justify-between">
+                <h3 className="font-extrabold text-sm text-white flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-zinc-300" /> Broadcast Push Notification (FCM)
+                </h3>
+                <span className="text-[10px] text-zinc-550 font-mono uppercase tracking-widest">PRODUCTION FCM MULTICAST BROADCASTER</span>
+              </div>
+
+              <form onSubmit={handleSendFcmBroadcast} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Notification Title */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Notification Title *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. New spiritual curation uploaded!"
+                      value={pushTitle}
+                      onChange={(e) => setPushTitle(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
+                    />
+                  </div>
+
+                  {/* Optional Image Url */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Notification Image URL (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="https://images.unsplash.com/... or blank"
+                      value={pushImageUrl}
+                      onChange={(e) => setPushImageUrl(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Message Body */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Message Description *</label>
+                  <textarea
+                    required
+                    rows={2}
+                    placeholder="Type the message body to push on all devices..."
+                    value={pushMessage}
+                    onChange={(e) => setPushMessage(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white resize-none"
+                  />
+                </div>
+
+                {/* Deep-Linked post picker */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider">Post Link Tapping Redirection (Optional)</label>
+                  <select
+                    value={pushPostId}
+                    onChange={(e) => setPushPostId(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-xs focus:outline-hidden focus:border-white transition-all text-white"
+                  >
+                    <option value="">No redirect (Opens standard App layout)</option>
+                    {allPins.map(pin => (
+                      <option key={pin.id} value={pin.id}>
+                        {pin.title ? `"${pin.title}" (${pin.category || 'All'})` : `Post ID: ${pin.id}`}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[9.5px] text-zinc-550 leading-relaxed">
+                    💡 Clicking the notification on device will instantly pop up details for this selected curation post.
+                  </p>
+                </div>
+
+                {/* Error/Success Feedbacks */}
+                {pushResult && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className={`p-3.5 rounded-xl border text-xs font-medium leading-relaxed flex gap-2 ${
+                      pushResult.success 
+                        ? 'bg-emerald-950/40 border-emerald-900 text-emerald-400' 
+                        : 'bg-rose-950/40 border-rose-900 text-rose-400'
+                    }`}
+                  >
+                    {pushResult.success ? (
+                      <Check className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <p className="font-bold">{pushResult.success ? 'Multicast Dispatched!' : 'Transmission Failed'}</p>
+                      <p className="text-[11px] mt-0.5 opacity-90">{pushResult.message}</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                {/* Cancel/Submit actions row */}
+                <div className="flex items-center justify-end pt-2 border-t border-zinc-900">
+                  <button
+                    type="submit"
+                    disabled={sendingPush || !pushTitle.trim() || !pushMessage.trim()}
+                    className="px-5 py-2.5 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-black font-black text-xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-97"
+                  >
+                    {sendingPush ? (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 animate-spin" /> Broadcasting...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" /> Broadcast Push Notification
                       </>
                     )}
                   </button>
