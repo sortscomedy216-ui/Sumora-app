@@ -156,20 +156,35 @@ export default function ProfileTab({
     
     // Web URL resolver
     const getWebUrl = () => {
-      if (typeof window !== 'undefined' && window.location.origin && !window.location.origin.includes('capacitor://') && !window.location.origin.includes('localhost:')) {
+      if (
+        typeof window !== 'undefined' && 
+        window.location.origin && 
+        !window.location.origin.includes('capacitor://') && 
+        !window.location.origin.includes('localhost') && 
+        !window.location.origin.startsWith('file://')
+      ) {
         let fullPath = window.location.origin + (window.location.pathname || '/');
         fullPath = fullPath.replace(/\/$/, '');
         localStorage.setItem('sumora_last_web_origin', fullPath);
         return fullPath;
       }
       const savedOrigin = localStorage.getItem('sumora_last_web_origin');
-      if (savedOrigin) return savedOrigin;
+      if (
+        savedOrigin && 
+        !savedOrigin.includes('capacitor://') && 
+        !savedOrigin.includes('localhost') && 
+        !savedOrigin.startsWith('file://')
+      ) {
+        return savedOrigin;
+      }
       
       if (import.meta.env.VITE_APP_URL) {
         let envUrl = import.meta.env.VITE_APP_URL.trim();
-        return envUrl.replace(/\/$/, '');
+        if (!envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
+          return envUrl.replace(/\/$/, '');
+        }
       }
-      return 'https://vedoworld.in/sumora';
+      return 'https://sumora.vedoworld.in';
     };
 
     if (isMobileApk && isRealFirebase && db) {

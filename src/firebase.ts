@@ -57,9 +57,21 @@ export function deleteCustomConfig() {
 }
 
 // Dynamically select configuration with Environment Variables taking absolute precedence
+function maskSecret(val: string): string {
+  if (!val) return 'EMPTY / UNDEFINED';
+  if (val.length <= 8) return '***';
+  return val.substring(0, 6) + '...' + val.substring(val.length - 4);
+}
+
 function getActiveConfig(): any {
   const apiKeyEnv = import.meta.env.VITE_FIREBASE_API_KEY;
   const projectIdEnv = import.meta.env.VITE_FIREBASE_PROJECT_ID;
+
+  // Let's print build-time/environment diagnostics (masked)
+  console.log('[FIREBASE AUDIT] Checking env variables presence:');
+  console.log(' - VITE_FIREBASE_API_KEY exists:', apiKeyEnv ? 'YES' : 'NO', `(Value: ${maskSecret(apiKeyEnv)})`);
+  console.log(' - VITE_FIREBASE_PROJECT_ID exists:', projectIdEnv ? 'YES' : 'NO', `(Value: ${cleanValue(projectIdEnv)})`);
+  console.log(' - VITE_FIREBASE_AUTH_DOMAIN exists:', import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ? 'YES' : 'NO', `(Value: ${cleanValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN)})`);
 
   if (apiKeyEnv && cleanValue(apiKeyEnv) !== '') {
     console.log('Firebase: Using configuration loaded from environment variables (Secrets panel).');
@@ -82,6 +94,11 @@ function getActiveConfig(): any {
 
   console.log('Firebase: Falling back to config file.');
   if (firebaseConfig) {
+    console.log('[FIREBASE AUDIT] Checking config file keys (masked):');
+    console.log(' - firebaseConfig.apiKey exists:', firebaseConfig.apiKey ? 'YES' : 'NO', `(Value: ${maskSecret(firebaseConfig.apiKey)})`);
+    console.log(' - firebaseConfig.projectId exists:', firebaseConfig.projectId ? 'YES' : 'NO', `(Value: ${cleanValue(firebaseConfig.projectId)})`);
+    console.log(' - firebaseConfig.authDomain exists:', firebaseConfig.authDomain ? 'YES' : 'NO', `(Value: ${cleanValue(firebaseConfig.authDomain)})`);
+    
     return {
       apiKey: cleanValue(firebaseConfig.apiKey),
       authDomain: cleanValue(firebaseConfig.authDomain),
@@ -113,6 +130,12 @@ let db: any = null;
 let googleProvider: any = null;
 let isRealFirebase = false;
 
+// Robust audit output at boot
+console.log('[FIREBASE AUDIT] Final activeConfig chosen for initialization:');
+console.log(' - apiKey:', maskSecret(activeConfig?.apiKey));
+console.log(' - projectId:', activeConfig?.projectId || 'EMPTY');
+console.log(' - authDomain:', activeConfig?.authDomain || 'EMPTY');
+
 if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
   try {
     app = getApps().length === 0 ? initializeApp(activeConfig) : getApp();
@@ -120,12 +143,12 @@ if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
     db = getFirestore(app);
     googleProvider = new GoogleAuthProvider();
     isRealFirebase = true;
-    console.log('Firebase initialized successfully with config:', activeConfig.projectId);
+    console.log('[FIREBASE AUDIT] Firebase successfully initialized! isRealFirebase = true');
   } catch (err) {
-    console.error('Graceful catch: Failed to initialize Firebase:', err);
+    console.error('[FIREBASE AUDIT] Failed to initialize Firebase:', err);
   }
 } else {
-  console.log('Firebase configuration is empty.');
+  console.log('[FIREBASE AUDIT] Initialization skipped. Reason: apiKey is empty or missing in final config. isRealFirebase = false');
 }
 
 export { auth, db, googleProvider, isRealFirebase };

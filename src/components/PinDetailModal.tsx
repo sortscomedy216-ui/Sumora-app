@@ -392,7 +392,7 @@ export default function PinDetailModal({
     if (envUrl && envUrl.trim() !== '') {
       base = envUrl.trim();
     } else if (base.includes('localhost') || base.includes('capacitor://') || base.startsWith('file://')) {
-      base = 'https://vedoworld.in/sumora'; // professional production shareable fallback
+      base = 'https://sumora.vedoworld.in'; // professional production shareable fallback
     } else {
       base = base.replace(/\/$/, '') + pathname;
     }
