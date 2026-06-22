@@ -24,13 +24,24 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
   const [error, setError] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
 
-  // Auto-trigger Google account chooser on load to remove friction entirely
+  // Auto-close dynamically as soon as success registration is achieved
   useEffect(() => {
-    if (isRealFirebase && auth && !success && !loading && !error && !userProfile) {
-      console.log("[FIREBASE AUDIT] Auto-triggering Google login screen directly on mount...");
-      handleLogin();
+    if (success) {
+      const autoClose = async () => {
+        try {
+          const { Browser } = await import('@capacitor/browser');
+          await Browser.close();
+        } catch (e) {
+          console.warn("[MobileAuthGate] Auto browser close not available:", e);
+        }
+        window.close();
+      };
+      
+      // Delay slightly so the change registers, then close
+      const timeout = setTimeout(autoClose, 1200);
+      return () => clearTimeout(timeout);
     }
-  }, [isRealFirebase, auth]);
+  }, [success]);
 
   useEffect(() => {
     if (!isRealFirebase || !auth) {
@@ -135,12 +146,24 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
     <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white text-center font-sans select-none selection:bg-zinc-900">
       
       {success ? (
-        // When success happens: ONLY show App Logo and underneath ONLY "Continue", and absolutely nothing else.
-        <div className="flex flex-col items-center gap-5 sm:gap-6 animate-fade-in">
-          <SumoraLogo className="w-28 h-28 transform hover:scale-105 duration-300" />
-          <span className="text-zinc-400 text-sm tracking-[0.25em] uppercase font-sans font-black animate-pulse mt-3">
-            Continue
-          </span>
+        // When success happens: show App Logo and underneath white button "BACK TO APP"
+        <div className="flex flex-col items-center gap-6 animate-fade-in w-full max-w-xs">
+          <SumoraLogo className="w-28 h-28 transform hover:scale-105 duration-300 animate-pulse" />
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const { Browser } = await import('@capacitor/browser');
+                await Browser.close();
+              } catch (e) {
+                console.warn("[MobileAuthGate] Browser trigger close failed:", e);
+              }
+              window.close();
+            }}
+            className="w-full py-3.5 px-6 bg-white hover:bg-zinc-100 text-black font-black text-xs tracking-wider uppercase rounded-2xl cursor-pointer transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-xl shadow-black/10 font-sans"
+          >
+            <span>BACK TO APP</span>
+          </button>
         </div>
       ) : loading ? (
         // Clean loader during setup
@@ -154,7 +177,7 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
           </span>
         </div>
       ) : (
-        // The master clean fit screen: JUST Logo, text name "Sumora", button with original Google Logo, and NO decorations / borders / details.
+        // The master clean fit screen: JUST Logo, text name "Sumora", button with original Google Logo, and NO decorations / borders / details / red errors.
         <div className="flex flex-col items-center gap-8 animate-fade-in w-full max-w-xs">
           <div className="flex flex-col items-center gap-4">
             <SumoraLogo className="w-28 h-28 transform hover:scale-105 duration-300" />
@@ -171,12 +194,6 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
             <GoogleIcon />
             <span>Login with Google</span>
           </button>
-
-          {error && (
-            <p className="text-[10px] text-red-500 font-sans tracking-wide bg-red-950/20 border border-red-900/10 py-2.5 px-4 rounded-xl mt-2 max-w-xs leading-normal animate-fade-in">
-              {error}
-            </p>
-          )}
         </div>
       )}
     </div>

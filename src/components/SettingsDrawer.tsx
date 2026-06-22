@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import SumoraLogo from './SumoraLogo';
 
-function renderLightPrivacyPolicy() {
+export function renderLightPrivacyPolicy() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <p className="text-zinc-650 text-base">
@@ -173,7 +173,7 @@ function renderLightPrivacyPolicy() {
   );
 }
 
-function renderLightTermsOfService() {
+export function renderLightTermsOfService() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <p className="text-zinc-650 text-base">
@@ -364,7 +364,7 @@ function renderLightTermsOfService() {
   );
 }
 
-function renderLightVersion() {
+export function renderLightVersion() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <div className="space-y-4">
@@ -390,7 +390,7 @@ function renderLightVersion() {
   );
 }
 
-function renderLightDeveloper() {
+export function renderLightDeveloper() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <div className="space-y-6">
@@ -420,7 +420,7 @@ function renderLightDeveloper() {
   );
 }
 
-function renderLightWebsite() {
+export function renderLightWebsite() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <div className="space-y-6">
@@ -464,7 +464,7 @@ function renderLightWebsite() {
   );
 }
 
-function renderLightFaq(
+export function renderLightFaq(
   expandedFaqIndex: number | null, 
   setExpandedFaqIndex: (idx: number | null) => void
 ) {
@@ -543,7 +543,7 @@ function renderLightFaq(
   );
 }
 
-function renderLightSupport() {
+export function renderLightSupport() {
   return (
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16 animate-fadeIn">
       <div className="space-y-1.5">
@@ -665,6 +665,21 @@ export default function SettingsDrawer({
   const currentSection = navHistory[navHistory.length - 1];
 
   const pushSection = (section: SettingSection) => {
+    const hashMap: Record<string, string> = {
+      'privacy_policy': '#/privacy-policy',
+      'terms': '#/terms-of-service',
+      'help_faq': '#/faq',
+      'help_support': '#/support',
+      'about_version': '#/version',
+      'about_dev': '#/developer',
+      'about_web': '#/website'
+    };
+
+    if (hashMap[section]) {
+      window.location.hash = hashMap[section];
+      return;
+    }
+
     if (onPushSection) {
       onPushSection(section);
     } else {

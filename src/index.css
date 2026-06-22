@@ -24,7 +24,36 @@
 
 /* Base resets */
 body {
-  background-color: #09090b; /* zinc-950 secondary theme */
+  background-color: #000000; /* pitch black */
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+@keyframes metallicShimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  50% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+.metallic-skeleton {
+  background: linear-gradient(
+    135deg,
+    rgba(22, 22, 22, 0.95) 0%,
+    rgba(45, 45, 48, 0.9) 20%,
+    rgba(70, 70, 75, 0.9) 40%,
+    rgba(85, 85, 90, 0.9) 50%,
+    rgba(70, 70, 75, 0.9) 60%,
+    rgba(45, 45, 48, 0.9) 80%,
+    rgba(22, 22, 22, 0.95) 100%
+  );
+  background-size: 300% 300%;
+  animation: metallicShimmer 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06), 0 8px 16px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.03);
 }

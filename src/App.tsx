@@ -9,12 +9,22 @@ import PinDetailModal from './components/PinDetailModal';
 import AddPinModal from './components/AddPinModal';
 import ProfileTab from './components/ProfileTab';
 import SearchTabContent from './components/SearchTabContent';
-import SettingsDrawer from './components/SettingsDrawer';
-import { auth, isRealFirebase, db } from './firebase';
-import { onAuthStateChanged, signOut, deleteUser } from 'firebase/auth';
+import SettingsDrawer, { 
+  renderLightPrivacyPolicy, 
+  renderLightTermsOfService, 
+  renderLightVersion, 
+  renderLightDeveloper, 
+  renderLightWebsite, 
+  renderLightFaq, 
+  renderLightSupport 
+} from './components/SettingsDrawer';
+import { auth, isRealFirebase, db, googleProvider } from './firebase';
+import { onAuthStateChanged, signOut, deleteUser, signInWithPopup } from 'firebase/auth';
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
 import MobileAuthGate from './components/MobileAuthGate';
+import StableMasonryGrid from './components/StableMasonryGrid';
+import SkeletonFeed from './components/SkeletonFeed';
 
 export default function App() {
   const isMobileApk = typeof window !== 'undefined' && (
@@ -23,6 +33,7 @@ export default function App() {
   );
 
   const [showSplash, setShowSplash] = useState(true);
+  const [isInitiallyLoading, setIsInitiallyLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'home' | 'search' | 'profile'>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -43,6 +54,36 @@ export default function App() {
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
+
+  // URL Hash Routing state for page redirect links (Privacy Policy, Terms of Service, FAQ, Support, etc.)
+  const [urlHash, setUrlHash] = useState(window.location.hash);
+  const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
+
+  // Bottom Sheet state for prompt when not logged in
+  const [showLoginBottomSheet, setShowLoginBottomSheet] = useState(false);
+  const [authSheetAction, setAuthSheetAction] = useState<'like' | 'save' | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      setUrlHash(window.location.hash);
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const getDocSectionFromHash = (hash: string) => {
+    const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
+    if (cleanHash === 'privacy-policy' || cleanHash === 'privacy_policy' || cleanHash === 'privacy') return 'privacy_policy';
+    if (cleanHash === 'terms-of-service' || cleanHash === 'terms_of_service' || cleanHash === 'terms' || cleanHash === 'conditions') return 'terms';
+    if (cleanHash === 'faq' || cleanHash === 'help' || cleanHash === 'faq-page') return 'help_faq';
+    if (cleanHash === 'support' || cleanHash === 'contact') return 'help_support';
+    if (cleanHash === 'developer' || cleanHash === 'dev') return 'about_dev';
+    if (cleanHash === 'website' || cleanHash === 'web') return 'about_web';
+    if (cleanHash === 'version') return 'about_version';
+    return null;
+  };
 
   // Load custom categories from localStorage or dynamic storage
   useEffect(() => {
@@ -453,13 +494,23 @@ export default function App() {
       setHasMore(false);
       console.log('[Feed] Initial 20 Posts Loaded');
       console.log('[Feed] Posts Loaded Count:', loadedPins.length);
+      setTimeout(() => {
+        setIsInitiallyLoading(false);
+      }, 1800);
       return;
     }
 
     try {
       setIsLoadingMore(true);
       const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(20));
-      const querySnapshot = await getDocs(q);
+      
+      // Implement a connection timeout race to prevent slow network blockups
+      const fetchPromise = getDocs(q);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('timeout')), 3500);
+      });
+
+      const querySnapshot = await Promise.race([fetchPromise, timeoutPromise]);
       console.log('[Firestore] Query Success');
       
       const fbPins = querySnapshot.docs.map(docSnap => {
@@ -511,6 +562,9 @@ export default function App() {
       setHasMore(false);
     } finally {
       setIsLoadingMore(false);
+      setTimeout(() => {
+        setIsInitiallyLoading(false);
+      }, 1800);
     }
   };
 
@@ -769,7 +823,8 @@ export default function App() {
     }
     
     if (!currentUser) {
-      alert("Please login to save Pins!");
+      setAuthSheetAction('save');
+      setShowLoginBottomSheet(true);
       return;
     }
 
@@ -812,7 +867,8 @@ export default function App() {
     }
 
     if (!currentUser) {
-      alert("Please login to like Pins!");
+      setAuthSheetAction('like');
+      setShowLoginBottomSheet(true);
       return;
     }
 
@@ -1230,6 +1286,10 @@ export default function App() {
     return <Splash onComplete={() => setShowSplash(false)} />;
   }
 
+  if (isInitiallyLoading) {
+    return <SkeletonFeed />;
+  }
+
   return (
     <div className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between">
       
@@ -1388,20 +1448,19 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-6">
-                  <div className="columns-2 sm:columns-3 md:columns-4 gap-4 space-y-4">
-                    {filteredPins.slice(0, visiblePinsCount).map(pin => (
-                      <div key={pin.id} className="break-inside-avoid">
-                        <PinCard
-                          pin={pin}
-                          onSelect={handleSelectPin}
-                          isSavedGlobally={savedPinIds.includes(pin.id)}
-                          onToggleSave={handleToggleSavePin}
-                          isLikedGlobally={!!userLikes[pin.id]}
-                          onToggleLike={handleToggleLikePin}
-                        />
-                      </div>
-                    ))}
-                  </div>
+                  <StableMasonryGrid
+                    items={filteredPins.slice(0, visiblePinsCount)}
+                    renderItem={(pin) => (
+                      <PinCard
+                        pin={pin}
+                        onSelect={handleSelectPin}
+                        isSavedGlobally={savedPinIds.includes(pin.id)}
+                        onToggleSave={handleToggleSavePin}
+                        isLikedGlobally={!!userLikes[pin.id]}
+                        onToggleLike={handleToggleLikePin}
+                      />
+                    )}
+                  />
 
                   {filteredPins.length > visiblePinsCount && (
                     <div className="py-8 text-center flex flex-col items-center justify-center gap-2.5">
@@ -1601,6 +1660,214 @@ export default function App() {
         onPushSection={handlePushSettingsSection}
         onPopSection={handlePopSettingsSection}
       />
+
+      {/* Standalone URL Link Document Page Render Overlay */}
+      <AnimatePresence>
+        {(() => {
+          const docSection = getDocSectionFromHash(urlHash);
+          if (!docSection) return null;
+
+          const getDocName = (section: string) => {
+            switch (section) {
+              case 'privacy_policy': return 'Privacy Policy';
+              case 'terms': return 'Terms of Service';
+              case 'about_version': return 'Version';
+              case 'about_dev': return 'Developer';
+              case 'about_web': return 'Website';
+              case 'help_faq': return 'FAQ';
+              case 'help_support': return 'Support';
+              default: return 'Information';
+            }
+          };
+
+          const getDocHeroTitle = (section: string) => {
+            switch (section) {
+              case 'privacy_policy': return 'Privacy Policy';
+              case 'terms': return 'Terms of Service';
+              case 'about_version': return 'Version';
+              case 'about_dev': return 'Developer';
+              case 'about_web': return 'Website';
+              case 'help_faq': return 'Frequently Asked Questions';
+              case 'help_support': return 'Contact Support';
+              default: return 'Sumora Ecosystem';
+            }
+          };
+
+          const getDocSub = (section: string) => {
+            if (section === 'privacy_policy' || section === 'terms') {
+              return 'Last Updated: June 2026';
+            }
+            if (section === 'help_faq' || section === 'help_support') {
+              return 'Sumora Support Center';
+            }
+            return 'Sumora Ecosystem';
+          };
+
+          const renderDocContent = (section: string) => {
+            switch (section) {
+              case 'privacy_policy': return renderLightPrivacyPolicy();
+              case 'terms': return renderLightTermsOfService();
+              case 'about_version': return renderLightVersion();
+              case 'about_dev': return renderLightDeveloper();
+              case 'about_web': return renderLightWebsite();
+              case 'help_faq': return renderLightFaq(expandedFaqIndex, setExpandedFaqIndex);
+              case 'help_support': return renderLightSupport();
+              default: return null;
+            }
+          };
+
+          const handleCloseDoc = () => {
+            window.location.hash = '';
+          };
+
+          return (
+            <motion.div
+              initial={{ opacity: 0, y: 30 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 30 }}
+              transition={{ duration: 0.28, ease: 'easeOut' }}
+              className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-red-500/10 selection:text-red-900 font-sans"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white select-none">
+                <div className="flex items-center gap-2">
+                  <SumoraLogo className="w-7 h-7 text-red-650" />
+                  <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
+                    {getDocName(docSection)}
+                  </span>
+                </div>
+                
+                <button 
+                  onClick={handleCloseDoc}
+                  className="p-2 rounded-full hover:bg-zinc-100 active:scale-95 transition-all text-zinc-805 hover:text-black cursor-pointer bg-transparent border-0 font-bold"
+                >
+                  <X className="w-6 h-6 text-zinc-800" strokeWidth={1.5} />
+                </button>
+              </div>
+
+              {/* Decorative Table of Contents Bar */}
+              <div className="border-b border-zinc-100 px-6 py-3.5 flex items-center justify-between text-zinc-950 bg-zinc-50/50 shrink-0 select-none">
+                <span className="text-sm font-semibold tracking-tight text-zinc-700">Table of contents</span>
+                <button className="w-6 h-6 flex items-center justify-center text-zinc-650 hover:text-black transition-colors rounded-full hover:bg-zinc-200/50">
+                  <span className="text-xl font-light leading-none">+</span>
+                </button>
+              </div>
+
+              {/* Scrollable Doc content */}
+              <div className="flex-1 overflow-y-auto px-6 sm:px-12 py-10">
+                <div className="max-w-3xl mx-auto w-full">
+                  <div className="text-center my-8 sm:my-14 space-y-4">
+                    <h1 className="text-[44px] sm:text-[56px] font-black text-zinc-950 tracking-tighter leading-none">
+                      {getDocHeroTitle(docSection)}
+                    </h1>
+                    <p className="text-xs sm:text-sm font-semibold tracking-wider text-zinc-450 uppercase font-mono">
+                      {getDocSub(docSection)}
+                    </p>
+                  </div>
+
+                  {renderDocContent(docSection)}
+                </div>
+              </div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
+
+      {/* Login Bottom Sheet Overlay */}
+      <AnimatePresence>
+        {showLoginBottomSheet && (
+          <>
+            {/* Overlay backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowLoginBottomSheet(false)}
+              className="fixed inset-0 bg-black/70 backdrop-blur-xs z-[999] cursor-pointer"
+            />
+
+            {/* Bottom Sheet Modal */}
+            <motion.div
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 220 }}
+              className="fixed bottom-0 left-0 right-0 sm:max-w-md sm:mx-auto bg-zinc-900 border-t border-zinc-800/80 rounded-t-[2.5rem] p-6 z-[1000] pb-10 shadow-3xl text-center font-sans"
+            >
+              {/* Top handle draggable bar */}
+              <div className="w-12 h-1 bg-zinc-700/60 rounded-full mx-auto mb-6 cursor-pointer" onClick={() => setShowLoginBottomSheet(false)} />
+
+              <div className="w-14 h-14 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4 text-red-500">
+                <UserIcon className="w-6 h-6 stroke-[2.5px]" />
+              </div>
+
+              <h3 className="text-xl font-black text-white tracking-tight leading-none mb-2 select-none">
+                Login First
+              </h3>
+              
+              <p className="text-zinc-400 text-xs max-w-xs mx-auto mb-6 leading-relaxed select-none">
+                {authSheetAction === 'like' 
+                  ? 'Please login with your Google account to like and react to people’s creative inspirations.'
+                  : 'Please login with your Google account to save Pins to your curated boards.'}
+              </p>
+
+              {loginError && (
+                <div className="mb-4 text-red-500 text-xs bg-red-500/5 px-4 py-2 rounded-xl border border-red-500/10 text-left">
+                  {loginError}
+                </div>
+              )}
+
+              {/* Google log in option button */}
+              <button
+                onClick={async () => {
+                  if (!isRealFirebase || !auth || !googleProvider) {
+                    setLoginError("Firebase parameters not fully configured.");
+                    return;
+                  }
+                  try {
+                    setLoginLoading(true);
+                    setLoginError(null);
+                    
+                    // Set parameters
+                    googleProvider.setCustomParameters({
+                      prompt: 'select_account'
+                    });
+
+                    const result = await signInWithPopup(auth, googleProvider);
+                    if (result.user) {
+                      // Direct setup/sync is already done by our global onAuthStateChanged listener!
+                      setShowLoginBottomSheet(false);
+                    }
+                  } catch (err: any) {
+                    console.error("Error signing in inside bottom sheet:", err);
+                    setLoginError(err?.message || "Failed to sign in with Google.");
+                  } finally {
+                    setLoginLoading(false);
+                  }
+                }}
+                disabled={loginLoading}
+                className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl bg-white text-black hover:bg-zinc-100 font-bold text-sm tracking-tight transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 select-none shadow-md"
+              >
+                {/* Google Vector Icon */}
+                <svg className="w-4.5 h-4.5 shrink-0" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v3.92h6.61c-.29 1.5-.1.14-.3 1.5-1.11 2.33-4.14 3.93-7.53 3.93a7.74 7.74 0 0 1-7.74-7.74 7.74 7.74 0 0 1 7.74-7.74c3.42 0 4.67 1.34 6.13 2.7l2.91-2.9C20.67 1.45 16.74 0 12.003 0a12 12 0 1 0 0 24c6.48 0 11.23-4.54 11.74-11.73z"
+                  />
+                </svg>
+                <span>{loginLoading ? "Authorizing..." : "Login with Google"}</span>
+              </button>
+
+              <button
+                onClick={() => setShowLoginBottomSheet(false)}
+                className="text-zinc-500 hover:text-zinc-300 text-[11px] font-bold tracking-tight uppercase mt-5 block mx-auto cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
     </div>
   );

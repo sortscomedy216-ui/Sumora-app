@@ -18,11 +18,8 @@ export default function PinCard({
   onSelect
 }: PinCardProps) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="break-inside-avoid mb-4 group cursor-pointer"
+    <div
+      className="mb-4 group cursor-pointer"
       onClick={() => onSelect(pin)}
     >
       {/* Visual Image container with Natural Aspect Ratio (Uncropped) */}
@@ -52,6 +49,6 @@ export default function PinCard({
           <MoreHorizontal className="w-4 h-4" />
         </button>
       </div>
-    </motion.div>
+    </div>
   );
 }

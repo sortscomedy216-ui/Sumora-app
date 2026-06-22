@@ -9,17 +9,14 @@ interface CachedImageProps {
   onClick?: (e: React.MouseEvent) => void;
 }
 
+// Gorgeous, light slate and warm-neutral pastel placeholders for a premium loading feel
 const PREMIUM_PLACEHOLDER_COLORS = [
-  'bg-rose-100/75 border-rose-200/40 text-rose-600',
-  'bg-emerald-100/75 border-emerald-200/40 text-emerald-600',
-  'bg-indigo-100/75 border-indigo-200/40 text-indigo-600',
-  'bg-blue-100/75 border-blue-200/40 text-blue-600',
-  'bg-amber-100/75 border-amber-200/40 text-amber-600',
-  'bg-teal-100/75 border-teal-200/40 text-teal-600',
-  'bg-purple-100/75 border-purple-200/40 text-purple-600',
-  'bg-sky-100/75 border-sky-200/40 text-sky-600',
-  'bg-orange-100/75 border-orange-200/40 text-orange-600',
-  'bg-lime-100/70 border-lime-200/40 text-lime-600',
+  'bg-zinc-100/90 border border-zinc-200/40 text-zinc-400',
+  'bg-neutral-100/90 border border-neutral-200/40 text-neutral-400',
+  'bg-slate-100/90 border border-slate-200/40 text-slate-400',
+  'bg-stone-100/90 border border-stone-200/40 text-stone-400',
+  'bg-zinc-200/75 border border-zinc-300/30 text-zinc-500',
+  'bg-neutral-200/75 border border-neutral-300/30 text-neutral-500',
 ];
 
 const getPlaceholderClass = (id: string) => {
@@ -45,6 +42,7 @@ export default function CachedImage({
   const containerRef = useRef<HTMLDivElement>(null);
 
   // 1. Lazy loading via IntersectionObserver
+  // Loads current visible files and starts proactively loading the next ~10 pins below (1200px margin)
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -53,7 +51,7 @@ export default function CachedImage({
           observer.disconnect();
         }
       },
-      { rootMargin: '350px' } // Load slightly before coming into screen
+      { rootMargin: '1200px' } // Pre-load approximately 10-15 pins ahead of view
     );
 
     if (containerRef.current) {
@@ -115,27 +113,36 @@ export default function CachedImage({
     };
   }, [isInView, src]);
 
+  const [naturalAspect, setNaturalAspect] = useState<string | null>(null);
   const placeholderClass = getPlaceholderClass(id);
 
   return (
     <div
       ref={containerRef}
       onClick={onClick}
-      className={`relative w-full rounded-2xl overflow-hidden select-none transition-all duration-300 ${
-        isLoaded ? '' : aspectRatioClassName
+      className={`relative w-full rounded-2xl overflow-hidden select-none ${
+        !naturalAspect ? aspectRatioClassName : ''
       } ${placeholderClass}`}
+      style={naturalAspect ? { aspectRatio: naturalAspect } : undefined}
     >
-      {/* The actual image with beautiful fade-in and subtle zoom effect, rendering uncropped in full natural height */}
+      {/* 
+        Instant render: Image fits container boundary instantly upon load.
+        Absolutely no transition/fade animations, completely eliminating layout jumps or flickering shifts!
+      */}
       {loadedSrc && (
         <img
           src={loadedSrc}
           alt={alt}
           referrerPolicy="no-referrer"
-          onLoad={() => setIsLoaded(true)}
-          className={`rounded-2xl block transition-all duration-300 ease-in-out ${
-            isLoaded 
-              ? 'opacity-100 relative w-full h-auto' 
-              : 'opacity-0 absolute inset-0 w-full h-full object-cover'
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth && img.naturalHeight) {
+              setNaturalAspect(`${img.naturalWidth} / ${img.naturalHeight}`);
+            }
+            setIsLoaded(true);
+          }}
+          className={`rounded-2xl block w-full h-full object-cover absolute inset-0 ${
+            isLoaded ? 'opacity-100' : 'opacity-0'
           } ${className}`}
         />
       )}

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Search, X, TrendingUp, Clock, Tag, Image as ImageIcon, Sparkles, Grid, Layers, History, HelpCircle } from 'lucide-react';
 import { Pin } from '../types';
 import PinCard from './PinCard';
+import StableMasonryGrid from './StableMasonryGrid';
 import { db, isRealFirebase } from '../firebase';
 import { collection, query, getDocs, where, limit, orderBy } from 'firebase/firestore';
 
@@ -405,26 +406,19 @@ export default function SearchTabContent({
             ) : (
               <div className="space-y-6">
                 {/* Result Cards Grid container */}
-                <div className="columns-2 sm:columns-3 md:columns-4 gap-4 space-y-4">
-                  {searchResults.slice(0, visibleCount).map((pin, i) => (
-                    <motion.div 
-                      key={pin.id} 
-                      className="break-inside-avoid"
-                      initial={{ opacity: 0, y: 15 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: Math.min(6, i) * 0.05 }}
-                    >
-                      <PinCard
-                        pin={pin}
-                        onSelect={onSelectPin}
-                        isSavedGlobally={savedPinIds.includes(pin.id)}
-                        onToggleSave={onToggleSave}
-                        isLikedGlobally={!!userLikes[pin.id]}
-                        onToggleLike={onToggleLike}
-                      />
-                    </motion.div>
-                  ))}
-                </div>
+                <StableMasonryGrid
+                  items={searchResults.slice(0, visibleCount)}
+                  renderItem={(pin) => (
+                    <PinCard
+                      pin={pin}
+                      onSelect={onSelectPin}
+                      isSavedGlobally={savedPinIds.includes(pin.id)}
+                      onToggleSave={onToggleSave}
+                      isLikedGlobally={!!userLikes[pin.id]}
+                      onToggleLike={onToggleLike}
+                    />
+                  )}
+                />
 
                 {/* Infinite scroll load observer indicator */}
                 {searchResults.length > visibleCount && (

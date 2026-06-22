@@ -6,6 +6,8 @@ import { isRealFirebase, auth, googleProvider, db } from '../firebase';
 import { signInWithPopup, signOut, updateProfile } from 'firebase/auth';
 import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
+import StableMasonryGrid from './StableMasonryGrid';
+import CachedImage from './CachedImage';
 
 interface ProfileTabProps {
   currentUser: User | null;
@@ -1296,51 +1298,49 @@ export default function ProfileTab({
                 )}
               </div>
             ) : (
-              <div className="columns-2 sm:columns-3 md:columns-4 gap-4 w-full">
-                {feedItems.map(pin => (
-                  <motion.div
-                    key={pin.id}
-                    layoutId={pin.id}
+              <StableMasonryGrid
+                items={feedItems}
+                renderItem={(pin) => (
+                  <div
                     onClick={() => onSelectPin(pin)}
-                    className="break-inside-avoid mb-4 group cursor-pointer"
+                    className="mb-4 group cursor-pointer relative"
                   >
-                    <div className={`relative rounded-xl overflow-hidden bg-zinc-850 ${pin.aspectRatio}`}>
-                      <img
-                        src={pin.imageUrl}
-                        alt={pin.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-all flex flex-col justify-between p-3">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (activeSubTab === 'liked') {
-                              if (onToggleLike) onToggleLike(pin.id, e);
-                            } else {
-                              onToggleSave(pin.id, e);
-                            }
-                          }}
-                          className="self-end px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-black cursor-pointer hover:bg-zinc-200 transition-all active:scale-95 shadow-md flex items-center gap-1"
-                        >
-                          {activeSubTab === 'liked' ? (
-                            <>
-                              <Heart className="w-3 h-3 text-red-500 fill-red-500 shrink-0" />
-                              <span>Unlike</span>
-                            </>
-                          ) : (
-                            <span>Unsave</span>
-                          )}
-                        </button>
-                        <div>
-                          <p className="text-white text-xs font-bold line-clamp-1">{pin.title}</p>
-                          <p className="text-zinc-400 text-[10px] truncate">{pin.author.name}</p>
-                        </div>
+                    <CachedImage
+                      src={pin.imageUrl}
+                      alt={pin.title}
+                      id={pin.id}
+                      aspectRatioClassName={pin.aspectRatio || 'aspect-[3/4]'}
+                      className="group-hover:scale-102 transition-transform duration-700 ease-out"
+                    />
+                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-all flex flex-col justify-between p-3 rounded-2xl">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (activeSubTab === 'liked') {
+                            if (onToggleLike) onToggleLike(pin.id, e);
+                          } else {
+                            onToggleSave(pin.id, e);
+                          }
+                        }}
+                        className="self-end px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-black cursor-pointer hover:bg-zinc-200 transition-all active:scale-95 shadow-md flex items-center gap-1"
+                      >
+                        {activeSubTab === 'liked' ? (
+                          <>
+                            <Heart className="w-3 h-3 text-red-500 fill-red-500 shrink-0" />
+                            <span>Unlike</span>
+                          </>
+                        ) : (
+                          <span>Unsave</span>
+                        )}
+                      </button>
+                      <div>
+                        <p className="text-white text-xs font-bold line-clamp-1">{pin.title}</p>
+                        <p className="text-zinc-400 text-[10px] truncate">{pin.author.name}</p>
                       </div>
                     </div>
-                  </motion.div>
-                ))}
-              </div>
+                  </div>
+                )}
+              />
             )}
           </motion.div>
         )}

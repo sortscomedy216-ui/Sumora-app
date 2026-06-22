@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Heart, Send, Check, Bookmark, MoreHorizontal, Edit2, Trash2, X } from 'lucide-react';
 import { Pin, Comment } from '../types';
 import SumoraLogo from './SumoraLogo';
+import StableMasonryGrid from './StableMasonryGrid';
+import CachedImage from './CachedImage';
 
 interface PinDetailModalProps {
   pin: Pin;
@@ -599,30 +601,30 @@ export default function PinDetailModal({
             </span>
           </div>
 
-          <div className="columns-2 gap-4 space-y-4">
-            {relatedPins.map(rp => (
-              <motion.div
-                key={rp.id}
+          <StableMasonryGrid
+            items={relatedPins}
+            renderItem={(rp) => (
+              <div
                 onClick={() => onSelectPin(rp)}
-                className="break-inside-avoid relative group cursor-pointer mb-4"
+                className="relative group cursor-pointer mb-4"
               >
-                <div className="relative rounded-2xl overflow-hidden bg-zinc-900 select-none">
-                  <img
+                <div className="relative rounded-2xl overflow-hidden select-none">
+                  <CachedImage
                     src={rp.imageUrl}
                     alt={rp.title}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    className="w-full h-auto rounded-2xl block transition-transform duration-500 group-hover:scale-102"
+                    id={rp.id}
+                    aspectRatioClassName={rp.aspectRatio || 'aspect-[3/4]'}
+                    className="group-hover:scale-102 transition-transform duration-700 ease-out"
                   />
-                  <div className="absolute inset-0 bg-black/40 transition-opacity duration-300 opacity-0 group-hover:opacity-100 p-2.5 flex flex-col justify-end">
+                  <div className="absolute inset-0 bg-black/40 transition-opacity duration-300 opacity-0 group-hover:opacity-100 p-2.5 flex flex-col justify-end rounded-2xl">
                     <span className="bg-zinc-950/80 text-zinc-100 text-[9px] font-bold px-2 py-0.5 rounded-full w-max">
                       {rp.category}
                     </span>
                   </div>
                 </div>
-              </motion.div>
-            ))}
-          </div>
+              </div>
+            )}
+          />
         </div>
 
       </div>
