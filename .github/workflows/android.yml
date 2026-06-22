@@ -105,13 +105,10 @@ jobs:
             
             # Adaptive foreground variant
             rsvg-convert -w "$size" -h "$size" logo_foreground.svg -o "$target_dir/ic_launcher_foreground.png"
+            
+            # Adaptive background variant (matching exactly to fullbleed red #FF0303 background)
+            rsvg-convert -w "$size" -h "$size" logo_background.svg -o "$target_dir/ic_launcher_background.png"
           done
-
-          # Overwrite adaptive icon background color with the precise red of the Sumora logo rectangle (#FF0000)
-          echo '<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="ic_launcher_background">#FF0000</color>
-          </resources>' > android/app/src/main/res/values/ic_launcher_background.xml
 
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
