@@ -88,9 +88,7 @@ export default function App() {
     }
   });
 
-  const [showOfflineModal, setShowOfflineModal] = useState(false);
-  const [isRetryingConnection, setIsRetryingConnection] = useState(false);
-  
+
   // Infinite scrollpagination states
   const [visiblePinsCount, setVisiblePinsCount] = useState(20);
   const [lastVisibleDoc, setLastVisibleDoc] = useState<any>(null);
@@ -799,55 +797,6 @@ export default function App() {
       }
     }
   };
-
-  useEffect(() => {
-    const handleOnline = async () => {
-      const liveStatus = await checkRealInternet();
-      if (liveStatus) {
-        setShowOfflineModal(false);
-        handleLoadInitialPins();
-      }
-    };
-    const handleOffline = () => {
-      setShowOfflineModal(true);
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    // Initial check right after splash is complete:
-    if (!showSplash) {
-      checkRealInternet().then(status => {
-        if (!status) {
-          setShowOfflineModal(true);
-        } else {
-          setShowOfflineModal(false);
-        }
-      });
-    }
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [showSplash]);
-
-  // Background auto-redirect network connection polling observer
-  useEffect(() => {
-    if (!showOfflineModal) return;
-
-    const intervalId = setInterval(async () => {
-      console.log("[Auto-Reconnect Poller] Checking network state...");
-      const isOnlineNow = await checkRealInternet();
-      if (isOnlineNow) {
-        console.log("[Auto-Reconnect Poller] Verified active connection. Closing modal & recovering feed.");
-        setShowOfflineModal(false);
-        handleLoadInitialPins();
-      }
-    }, 4500);
-
-    return () => clearInterval(intervalId);
-  }, [showOfflineModal]);
 
   // Deep-link check to load and auto-select a specific shared post from URL parameter
   useEffect(() => {
@@ -1578,10 +1527,6 @@ export default function App() {
   const handleSplashComplete = async () => {
     setShowSplash(false);
     requestPushPermissionAndRegister();
-    const status = await checkRealInternet();
-    if (!status) {
-      setShowOfflineModal(true);
-    }
   };
 
   if (isMobileAuth && sessionId) {
@@ -2221,97 +2166,6 @@ export default function App() {
           </>
         )}
       </AnimatePresence>
-
-      {/* 4. PROFESSIONAL GLASSMORPHIC NO INTERNET CONNECTION POPUP MODAL */}
-      <AnimatePresence>
-        {showOfflineModal && (
-          <div 
-            id="sumora-offline-modal" 
-            className="fixed inset-0 z-55 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 select-none animate-fadeIn"
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 15 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              transition={{ type: "spring", damping: 18 }}
-              className="bg-zinc-950 border border-zinc-800 p-7 rounded-3xl w-full max-w-sm text-center space-y-6 shadow-2xl relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Top ambient color ring glow */}
-              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-650 via-rose-500 to-amber-500" />
-              
-              <div className="pt-3">
-                <div className="w-16 h-16 bg-red-950/30 border border-red-900/30 rounded-full flex items-center justify-center mx-auto mb-4 animate-pulse">
-                  <WifiOff className="w-8 h-8 text-red-500" />
-                </div>
-                <h3 className="text-lg font-black text-white font-sans tracking-tight">No Internet Connection</h3>
-                <p className="text-[12px] text-zinc-400 font-sans mt-2.5 leading-relaxed">
-                  Sumora requires an active network connection to synchronize creative assets. Please review your cellular data or Wi-Fi settings and try again.
-                </p>
-              </div>
-
-              <div className="space-y-2.5 pt-2">
-                {/* 1. Retry Connection Button */}
-                <button
-                  type="button"
-                  id="offline-retry-button"
-                  onClick={async () => {
-                    if (isRetryingConnection) return;
-                    setIsRetryingConnection(true);
-                    
-                    // Allow 1.2s delay for a realistic loading feel
-                    await new Promise(resolve => setTimeout(resolve, 1200));
-                    const isOnlineNow = await checkRealInternet();
-                    
-                    setIsRetryingConnection(false);
-                    if (isOnlineNow) {
-                      setShowOfflineModal(false);
-                      // Successfully online - trigger feed load to sync feed nicely
-                      handleLoadInitialPins();
-                    } else {
-                      // Still no internet - show a gentle console message or alert
-                      console.log("[Connection Check] Internet remains unavailable.");
-                    }
-                  }}
-                  disabled={isRetryingConnection}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-red-605 bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.98] disabled:opacity-50 shadow-lg shadow-red-950/20"
-                >
-                  {isRetryingConnection ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Reconnecting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="w-4 h-4" />
-                      <span>Retry Connection</span>
-                    </>
-                  )}
-                </button>
-
-                {/* 2. Exit App Button */}
-                <button
-                  type="button"
-                  id="offline-exit-button"
-                  onClick={async () => {
-                    try {
-                      await CapApp.exitApp();
-                    } catch (err) {
-                      console.log("App exit denied on browser environment, redirecting:", err);
-                      // Web redirect fallback
-                      window.location.href = "about:blank";
-                    }
-                  }}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-zinc-90 w bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 hover:border-zinc-700 text-zinc-300 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all"
-                >
-                  <span>Exit Application</span>
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
     </div>
   );
 }

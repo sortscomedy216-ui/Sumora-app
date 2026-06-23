@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "639646888966",
+    "project_id": "ais-dev-x2lza6kwhtkp7u3w5ay3by",
+    "storage_bucket": "ais-dev-x2lza6kwhtkp7u3w5ay3by.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:639646888966:android:da321a690e0c0fb9c4a639",
+        "android_client_info": {
+          "package_name": "in.vedoworld.sumora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyPlaceholderAPIKeyForNativeRegistration"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "status": 1
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
