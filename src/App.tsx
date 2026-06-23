@@ -780,24 +780,6 @@ export default function App() {
     handleLoadInitialPins();
   }, [isRealFirebase, db]);
 
-  const checkRealInternet = async (): Promise<boolean> => {
-    if (typeof navigator === 'undefined') return true;
-    if (!navigator.onLine) return false;
-    
-    // Instant live ping verification
-    try {
-      const res = await fetch('/api/health', { method: 'HEAD', cache: 'no-store' });
-      return res.ok;
-    } catch {
-      try {
-        await fetch('https://www.google.com', { mode: 'no-cors' });
-        return true;
-      } catch {
-        return false;
-      }
-    }
-  };
-
   // Deep-link check to load and auto-select a specific shared post from URL parameter
   useEffect(() => {
     const checkUrlDeepLink = async () => {
