@@ -9,6 +9,7 @@ import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
 import CachedImage from './CachedImage';
 import { getCloudinaryThumbnailUrl } from '../utils/cloudinary';
+import { getApiUrl } from '../utils/api';
 
 
 function getSimulatedFileSize(id: string): string {
@@ -95,7 +96,7 @@ export default function ProfileTab({
       const idToken = await auth.currentUser.getIdToken();
 
       console.log("[FCM Admin Console] Disbursing FCM payload. Preparing backend proxy request...");
-      const response = await fetch("/api/send-notification", {
+      const response = await fetch(getApiUrl("/api/send-notification"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

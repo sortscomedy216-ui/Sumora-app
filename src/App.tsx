@@ -30,6 +30,7 @@ import SkeletonFeed from './components/SkeletonFeed';
 import { setupPushNotificationsAtStartup, requestPushPermissionAndRegister, syncFcmTokenWithUser } from './utils/pushNotifications';
 import { getCloudinaryThumbnailUrl } from './utils/cloudinary';
 import { recordPinView, sortPinsByPersonalizedViews } from './utils/personalization';
+import { getApiUrl } from './utils/api';
 
 const getDocSectionFromHash = (hash: string) => {
   const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
@@ -1456,7 +1457,7 @@ export default function App() {
       }
 
       console.log("[Background Upload] Uploading image to Cloudinary...");
-      const response = await fetch('/api/upload-to-cloudinary', {
+      const response = await fetch(getApiUrl('/api/upload-to-cloudinary'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1465,11 +1466,28 @@ export default function App() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+        const errorText = await response.text().catch(() => '');
+        if (errorText.includes('<!DOCTYPE') || errorText.includes('<!doctype')) {
+          throw new Error("Android App me Upload karne ke liye public VITE_API_URL set karein ya app ko Production me deploy karein. Private preview URLs APK me accessible nahi hoti hain.");
+        }
+        let errorData: any = {};
+        try {
+          errorData = JSON.parse(errorText);
+        } catch {}
         throw new Error(errorData.error || `Upload failed with status ${response.status}`);
       }
 
-      const data = await response.json();
+      const responseText = await response.text();
+      if (responseText.includes('<!DOCTYPE') || responseText.includes('<!doctype')) {
+        throw new Error("Android App me Upload karne ke liye public VITE_API_URL set karein ya app ko Production me deploy karein. Private preview URLs APK me accessible nahi hoti hain.");
+      }
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error("Invalid server response format. Expected JSON, got HTML/text.");
+      }
+
       if (!data.secure_url) {
         throw new Error("Upload did not return secure URL from server.");
       }
@@ -1482,7 +1500,7 @@ export default function App() {
         console.log("[Background Upload] Submitting metadata to secure backend submit-upload endpoint...");
         const idToken = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
         
-        const submitResponse = await fetch('/api/submit-upload', {
+        const submitResponse = await fetch(getApiUrl('/api/submit-upload'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1499,11 +1517,28 @@ export default function App() {
         });
 
         if (!submitResponse.ok) {
-          const errorData = await submitResponse.json().catch(() => ({}));
+          const submitErrorText = await submitResponse.text().catch(() => '');
+          if (submitErrorText.includes('<!DOCTYPE') || submitErrorText.includes('<!doctype')) {
+            throw new Error("Database update fails: Private preview URLs are protected. Deploy the app to production to get a public VITE_API_URL.");
+          }
+          let errorData: any = {};
+          try {
+            errorData = JSON.parse(submitErrorText);
+          } catch {}
           throw new Error(errorData.error || "Failed to submit metadata to database.");
         }
 
-        const submitResult = await submitResponse.json();
+        const submitResponseText = await submitResponse.text();
+        if (submitResponseText.includes('<!DOCTYPE') || submitResponseText.includes('<!doctype')) {
+          throw new Error("Database update fails: Private preview URLs are protected. Deploy the app to production to get a public VITE_API_URL.");
+        }
+        let submitResult;
+        try {
+          submitResult = JSON.parse(submitResponseText);
+        } catch {
+          throw new Error("Failed to parse submit response JSON.");
+        }
+
         if (submitResult.id) {
           savedId = submitResult.id;
         }
@@ -2230,52 +2265,58 @@ export default function App() {
             initial={{ opacity: 0, y: 30, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.95 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-35 bg-zinc-950/95 border border-zinc-850 rounded-2xl px-4 py-3.5 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-4 max-w-sm w-[90%]"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-35 bg-zinc-950/95 border border-zinc-850 rounded-2xl px-5 py-4 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-4 max-w-sm w-[90%] overflow-hidden"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              {/* Thumbnail with rotating border or loader */}
-              <div className="relative w-10 h-12 rounded-lg overflow-hidden bg-zinc-900 shrink-0 border border-zinc-800">
-                <img
-                  src={uploadStatus.thumbnailUrl}
-                  alt="Upload Thumbnail"
-                  className={`w-full h-full object-cover ${uploadStatus.status === 'uploading' ? 'opacity-60' : ''}`}
-                />
-                {uploadStatus.status === 'uploading' && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            {uploadStatus.status === 'uploading' ? (
+              // Uploading phase: ONLY show "Uploading..." and the red progress line at bottom
+              <div className="w-full flex items-center justify-center py-1">
+                <p className="text-sm font-semibold text-white tracking-wide animate-pulse">
+                  Uploading...
+                </p>
+              </div>
+            ) : (
+              // Success/Error completed phase
+              <>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-white">
+                      {uploadStatus.status === 'success' ? 'Uploaded' : 'Upload failed'}
+                    </p>
+                    {uploadStatus.status === 'error' && (
+                      <p className="text-[10px] text-red-400 font-mono mt-1 leading-normal break-words">
+                        {uploadStatus.errorMsg}
+                      </p>
+                    )}
                   </div>
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase leading-none">
-                  {uploadStatus.status === 'uploading' ? 'Publishing Pin...' : uploadStatus.status === 'success' ? 'Published successfully!' : 'Upload failed'}
-                </p>
-                <p className="text-xs font-bold text-white truncate leading-snug mt-1">
-                  {uploadStatus.title}
-                </p>
-                {uploadStatus.status === 'error' && (
-                  <p className="text-[9px] text-red-400 font-mono mt-0.5 truncate leading-none">
-                    {uploadStatus.errorMsg}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Close or Checkmark */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              {uploadStatus.status === 'success' && (
-                <div className="w-5 h-5 bg-emerald-500/25 border border-emerald-500/40 rounded-full flex items-center justify-center text-emerald-400">
-                  <Check className="w-3 h-3 stroke-[3px]" />
                 </div>
-              )}
-              <button
-                onClick={() => setUploadStatus(null)}
-                className="p-1.5 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-white rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {uploadStatus.status === 'success' && (
+                    <div className="w-5 h-5 bg-emerald-500/25 border border-emerald-500/40 rounded-full flex items-center justify-center text-emerald-400">
+                      <Check className="w-3.5 h-3.5 stroke-[3px]" />
+                    </div>
+                  )}
+                  <button
+                    onClick={() => setUploadStatus(null)}
+                    className="p-1.5 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-white rounded-full transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Moving red progress line during upload at the absolute bottom */}
+            {uploadStatus.status === 'uploading' && (
+              <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-zinc-900 overflow-hidden">
+                <motion.div 
+                  className="h-full bg-red-600 rounded-full"
+                  initial={{ x: "-100%", width: "50%" }}
+                  animate={{ x: "200%" }}
+                  transition={{ repeat: Infinity, duration: 1.5, ease: "linear" }}
+                />
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
