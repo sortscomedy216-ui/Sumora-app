@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff } from 'lucide-react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { Pin, User } from './types';
 import { INITIAL_PINS, CATEGORIES } from './data';
@@ -10,6 +10,7 @@ import PinDetailModal from './components/PinDetailModal';
 import AddPinModal from './components/AddPinModal';
 import ProfileTab from './components/ProfileTab';
 import SearchTabContent from './components/SearchTabContent';
+import UploadTab from './components/UploadTab';
 import SettingsDrawer, { 
   renderLightPrivacyPolicy, 
   renderLightTermsOfService, 
@@ -27,6 +28,8 @@ import MobileAuthGate from './components/MobileAuthGate';
 import StableMasonryGrid from './components/StableMasonryGrid';
 import SkeletonFeed from './components/SkeletonFeed';
 import { setupPushNotificationsAtStartup, requestPushPermissionAndRegister, syncFcmTokenWithUser } from './utils/pushNotifications';
+import { getCloudinaryThumbnailUrl } from './utils/cloudinary';
+import { recordPinView, sortPinsByPersonalizedViews } from './utils/personalization';
 
 const getDocSectionFromHash = (hash: string) => {
   const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
@@ -38,6 +41,45 @@ const getDocSectionFromHash = (hash: string) => {
   if (cleanHash === 'website' || cleanHash === 'web') return 'about_web';
   if (cleanHash === 'version') return 'about_version';
   return null;
+};
+
+const preloadPinImages = async (pinsList: Pin[]) => {
+  const targetPins = pinsList.slice(0, 20);
+  const urls = targetPins.map(p => p.thumbnailUrl || p.imageUrl).filter(Boolean) as string[];
+  if (urls.length === 0) return;
+
+  await new Promise<void>((resolve) => {
+    let loadedCount = 0;
+    const totalCount = urls.length;
+    let resolved = false;
+
+    // Safety timeout of 6 seconds so the app never hangs indefinitely on slow network
+    const timeoutId = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        console.log('[Preload] Timeout reached. Showing feed.');
+        resolve();
+      }
+    }, 6000);
+
+    const handleImageOutcome = () => {
+      if (resolved) return;
+      loadedCount++;
+      if (loadedCount >= totalCount) {
+        resolved = true;
+        clearTimeout(timeoutId);
+        console.log('[Preload] Preloaded all initial pin thumbnails successfully.');
+        resolve();
+      }
+    };
+
+    urls.forEach(url => {
+      const img = new Image();
+      img.src = url;
+      img.onload = handleImageOutcome;
+      img.onerror = handleImageOutcome;
+    });
+  });
 };
 
 export default function App() {
@@ -64,7 +106,7 @@ export default function App() {
     return true;
   });
 
-  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'profile'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'upload' | 'profile'>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -77,6 +119,24 @@ export default function App() {
   // Custom Pins state (loaded from local state store)
   const [pins, setPins] = useState<Pin[]>([]);
   const [savedPinIds, setSavedPinIds] = useState<string[]>([]);
+
+  // Session-uploaded pins state (kept in sessionStorage to clear when user closes the app)
+  const [sessionUploadedPins, setSessionUploadedPins] = useState<Pin[]>(() => {
+    try {
+      const saved = sessionStorage.getItem('sumora_session_uploaded_pins');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Upload progress notification status state
+  const [uploadStatus, setUploadStatus] = useState<{
+    status: 'idle' | 'uploading' | 'success' | 'error';
+    title: string;
+    thumbnailUrl?: string;
+    errorMsg?: string;
+  } | null>(null);
 
   // Administrative Deleted Pins receipts synchronization
   const [deletedPinIds, setDeletedPinIds] = useState<string[]>(() => {
@@ -350,7 +410,7 @@ export default function App() {
   const isBackNavigatingRef = useRef(false);
   const checkedUrlPinIdRef = useRef<string | null>(null);
 
-  const activeTabRef = useRef<'home' | 'search' | 'profile'>('home');
+  const activeTabRef = useRef<'home' | 'search' | 'upload' | 'profile'>('home');
   const pinsRef = useRef<Pin[]>([]);
   const lastDetailScrollPositionsRef = useRef<Record<string, number>>({});
 
@@ -468,6 +528,11 @@ export default function App() {
     isBackNavigatingRef.current = false;
     const currentPinVal = selectedPin;
     
+    // Record view in personalization history
+    if (pin) {
+      recordPinView(pin.id, pin.category || 'All', pin.tags);
+    }
+    
     // Smoothly measure current scroll depth before transitioning to the newer detail card
     const container = document.getElementById('pin-detail-fullscreen-scroll');
     const currentScrollTop = container ? container.scrollTop : 0;
@@ -494,7 +559,10 @@ export default function App() {
     }, '', `?pin=${pin.id}`);
   };
 
-  const handleNavigateTab = (tab: 'home' | 'search' | 'profile') => {
+  const handleNavigateTab = (tab: 'home' | 'search' | 'upload' | 'profile') => {
+    if (tab === 'upload' && !currentUser) {
+      return;
+    }
     if (activeTab === tab && !selectedPin && !showAddModal) return;
     
     window.history.pushState({
@@ -590,6 +658,22 @@ export default function App() {
     { title: 'Jaipur Heritage Palaces', query: 'jaipur', bg: 'https://images.unsplash.com/photo-1477584322813-f8524d776f80?w=200' }
   ];
 
+  // Reusable utility to wrap Firestore promises with a customizable timeout
+  const fetchWithTimeout = async <T,>(promise: Promise<T>, timeoutMs = 30000): Promise<T> => {
+    let timeoutId: any;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    });
+    try {
+      const result = await Promise.race([promise, timeoutPromise]);
+      clearTimeout(timeoutId);
+      return result;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      throw err;
+    }
+  };
+
   // 1. Initial Data Setup (with fully dynamic Firestore Paginated queries)
   const handleLoadInitialPins = async () => {
     let currentDeletedIds = [...deletedPinIds];
@@ -607,23 +691,26 @@ export default function App() {
         }
       }
       // Filter out deleted pins!
-      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id));
-      setPins(filtered);
+      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id)).map(p => ({
+        ...p,
+        thumbnailUrl: p.thumbnailUrl || getCloudinaryThumbnailUrl(p.imageUrl)
+      }));
+      const personalized = sortPinsByPersonalizedViews(filtered);
+      setPins(personalized);
       setHasMore(false);
       console.log('[Feed] Initial 20 Posts Loaded (Local Fallback)');
       console.log('[Feed] Posts Loaded Count:', filtered.length);
-      setTimeout(() => {
-        setIsInitiallyLoading(false);
-      }, 1800);
+      await preloadPinImages(personalized);
+      setIsInitiallyLoading(false);
       return;
     }
 
     try {
       setIsLoadingMore(true);
 
-      // Try to fetch administrative deleted pins receipt registry from Firestore
+      // Try to fetch administrative deleted pins receipt registry from Firestore (timeout in 15 seconds to prevent slow networks from blocking startup)
       try {
-        const deletedSnapshot = await getDocs(collection(db, 'deleted_pins'));
+        const deletedSnapshot = await fetchWithTimeout(getDocs(collection(db, 'deleted_pins')), 15000);
         const firestoreDeletedIds = deletedSnapshot.docs.map(d => d.id);
         if (firestoreDeletedIds.length > 0) {
           console.log('[Firestore] Synced deleted pin receipt IDs:', firestoreDeletedIds);
@@ -640,13 +727,8 @@ export default function App() {
 
       const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(20));
       
-      // Implement a connection timeout race to prevent slow network blockups
-      const fetchPromise = getDocs(q);
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('timeout')), 10000);
-      });
-
-      const querySnapshot = await Promise.race([fetchPromise, timeoutPromise]);
+      // Implement a connection timeout race to prevent slow network blockups (using 35 seconds for stability)
+      const querySnapshot = await fetchWithTimeout(getDocs(q), 35000);
       console.log('[Firestore] Query Success');
       
       const fbPins = querySnapshot.docs.map(docSnap => {
@@ -656,6 +738,7 @@ export default function App() {
           title: data.title || '',
           description: data.caption || data.description || '',
           imageUrl: data.imageUrl || '',
+          thumbnailUrl: data.thumbnailUrl || undefined,
           category: data.category || 'All',
           tags: data.tags || [],
           likesCount: data.likesCount || 0,
@@ -682,9 +765,17 @@ export default function App() {
         index === self.findIndex((t) => t.id === p.id)
       );
 
-      setPins(unique);
+      const mappedUnique = unique.map(p => ({
+        ...p,
+        thumbnailUrl: p.thumbnailUrl || getCloudinaryThumbnailUrl(p.imageUrl)
+      }));
+
+      const personalized = sortPinsByPersonalizedViews(mappedUnique);
+      setPins(personalized);
       console.log('[Feed] Initial 20 Posts Loaded');
-      console.log('[Feed] Posts Loaded Count:', unique.length);
+      console.log('[Feed] Posts Loaded Count:', mappedUnique.length);
+      await preloadPinImages(personalized);
+      setIsInitiallyLoading(false);
     } catch (err) {
       console.error('[Firestore] Query Failed, falling back to local representation:', err);
       // Load custom created pins (backup local representation) when offline
@@ -700,14 +791,17 @@ export default function App() {
       }
       
       // Filter out deleted pins
-      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id));
-      setPins(filtered);
+      const filtered = loadedPins.filter(p => !currentDeletedIds.includes(p.id)).map(p => ({
+        ...p,
+        thumbnailUrl: p.thumbnailUrl || getCloudinaryThumbnailUrl(p.imageUrl)
+      }));
+      const personalized = sortPinsByPersonalizedViews(filtered);
+      setPins(personalized);
       setHasMore(false);
+      await preloadPinImages(personalized);
+      setIsInitiallyLoading(false);
     } finally {
       setIsLoadingMore(false);
-      setTimeout(() => {
-        setIsInitiallyLoading(false);
-      }, 1800);
     }
   };
 
@@ -723,7 +817,7 @@ export default function App() {
         startAfter(lastVisibleDoc),
         limit(20)
       );
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await fetchWithTimeout(getDocs(q), 30000);
       console.log('[Firestore] Query Success');
 
       const nextFB = querySnapshot.docs.map(docSnap => {
@@ -733,6 +827,7 @@ export default function App() {
           title: data.title || '',
           description: data.caption || data.description || '',
           imageUrl: data.imageUrl || '',
+          thumbnailUrl: data.thumbnailUrl || undefined,
           category: data.category || 'All',
           tags: data.tags || [],
           likesCount: data.likesCount || 0,
@@ -756,8 +851,12 @@ export default function App() {
         const unique = filtered.filter((p, index, self) => 
           index === self.findIndex((t) => t.id === p.id)
         );
-        console.log('[Feed] Posts Loaded Count:', unique.length);
-        return unique;
+        const mapped = unique.map(p => ({
+          ...p,
+          thumbnailUrl: p.thumbnailUrl || getCloudinaryThumbnailUrl(p.imageUrl)
+        }));
+        console.log('[Feed] Posts Loaded Count:', mapped.length);
+        return mapped;
       });
     } catch (err) {
       console.error('[Firestore] Query Failed:', err);
@@ -803,7 +902,7 @@ export default function App() {
       if (isRealFirebase && db) {
         try {
           const docRef = doc(db, 'posts', sharedPinId);
-          const docSnap = await getDoc(docRef);
+          const docSnap = await fetchWithTimeout(getDoc(docRef), 8000);
           if (docSnap.exists()) {
             const data = docSnap.data();
             const pinObj: Pin = {
@@ -811,6 +910,7 @@ export default function App() {
               title: data.title || '',
               description: data.caption || data.description || '',
               imageUrl: data.imageUrl || '',
+              thumbnailUrl: data.thumbnailUrl || undefined,
               category: data.category || 'All',
               tags: data.tags || [],
               likesCount: data.likesCount || 0,
@@ -868,6 +968,7 @@ export default function App() {
               title: data.title || '',
               description: data.caption || data.description || '',
               imageUrl: data.imageUrl || '',
+              thumbnailUrl: data.thumbnailUrl || undefined,
               category: data.category || 'All',
               tags: data.tags || [],
               likesCount: data.likesCount || 0,
@@ -944,10 +1045,17 @@ export default function App() {
 
   // 3. Real Firebase Authentication listener with Admin Access role check & automatic user validation checking
   useEffect(() => {
+    let unsubscribeAdmin: (() => void) | null = null;
+
     if (isRealFirebase && auth) {
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+        // Clean up previous admin listener if any
+        if (unsubscribeAdmin) {
+          unsubscribeAdmin();
+          unsubscribeAdmin = null;
+        }
+
         if (firebaseUser) {
-          let isAdminValue = false;
           if (db) {
             try {
               // Sync/Create User ref in Firestore users/{uid}
@@ -969,38 +1077,45 @@ export default function App() {
                 console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
               }
 
+              // Set up dynamic real-time admin sync
               const docRef = doc(db, 'admins', firebaseUser.uid);
-              const docSnap = await getDoc(docRef);
-              const exists = docSnap.exists();
-              const dData = exists ? docSnap.data() : null;
-              const rValue = dData?.role || 'none';
+              unsubscribeAdmin = onSnapshot(docRef, (docSnap) => {
+                const exists = docSnap.exists();
+                const dData = exists ? docSnap.data() : null;
+                const rValue = dData?.role || 'none';
+                const isAdminValue = exists && rValue === 'admin';
 
-              if (exists && rValue === 'admin') {
-                isAdminValue = true;
-              }
+                console.log("[ADMIN_AUDIT] Real-time admin observer evaluation update:");
+                console.log("AUTH_UID=" + firebaseUser.uid);
+                console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
+                console.log("DOC_EXISTS=" + exists);
+                console.log("ROLE_VALUE=" + rValue);
+                console.log("IS_ADMIN_RESULT=" + isAdminValue);
 
-              console.log("[ADMIN_AUDIT] Authentication observer evaluation:");
-              console.log("AUTH_UID=" + firebaseUser.uid);
-              console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
-              console.log("DOC_EXISTS=" + exists);
-              console.log("ROLE_VALUE=" + rValue);
-              console.log("IS_ADMIN_RESULT=" + isAdminValue);
+                setCurrentUser(prev => {
+                  if (prev && prev.uid === firebaseUser.uid) {
+                    return {
+                      ...prev,
+                      isAdmin: isAdminValue
+                    };
+                  }
+                  return prev;
+                });
+              }, (snapErr) => {
+                console.warn("Real-time admin subscription failed:", snapErr.message);
+              });
+
             } catch (err: any) {
               console.log('Firestore administrative collection check bypassed silently for uid:', firebaseUser.uid, err?.message);
-              console.log("[ADMIN_AUDIT] Error during authentication observer evaluation:");
-              console.log("AUTH_UID=" + firebaseUser.uid);
-              console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
-              console.log("DOC_EXISTS=false");
-              console.log("ROLE_VALUE=none");
-              console.log("IS_ADMIN_RESULT=false");
             }
           }
+
           const userObj: User = {
             uid: firebaseUser.uid,
             displayName: firebaseUser.displayName,
             email: firebaseUser.email,
             photoURL: firebaseUser.photoURL,
-            isAdmin: isAdminValue
+            isAdmin: false // will be updated immediately if the onSnapshot callback fires
           };
           setCurrentUser(userObj);
           
@@ -1012,12 +1127,20 @@ export default function App() {
             console.log("onAuthStateChanged triggered null user on web - clearing session.");
             setCurrentUser(null);
             setPermissionError(null);
+            if (activeTabRef.current === 'upload') {
+              setActiveTab('home');
+            }
           } else {
             console.log("onAuthStateChanged triggered null on mobile APK - preserving synced session.");
           }
         }
       });
-      return () => unsubscribe();
+      return () => {
+        unsubscribe();
+        if (unsubscribeAdmin) {
+          unsubscribeAdmin();
+        }
+      };
     }
   }, []);
 
@@ -1192,7 +1315,7 @@ export default function App() {
 
   // 6. Handle creating/publishing a new Pin post (with auto check for categories existence)
   const handleAddPin = async (newPin: Pin) => {
-    if (isRealFirebase && db && currentUser) {
+    if (isRealFirebase && db && currentUser && currentUser.isAdmin) {
       try {
         // Ensure category exists or add to 'categories' collection dynamically first!
         if (newPin.category && newPin.category !== 'All') {
@@ -1209,15 +1332,21 @@ export default function App() {
         }
 
         const postData = {
-          imageUrl: newPin.imageUrl,
-          title: newPin.title,
-          caption: newPin.description,
-          category: newPin.category,
-          tags: newPin.tags,
-          author: newPin.author,
+          imageUrl: newPin.imageUrl || '',
+          thumbnailUrl: newPin.thumbnailUrl || getCloudinaryThumbnailUrl(newPin.imageUrl || ''),
+          title: newPin.title || 'Untitled Post',
+          caption: newPin.description || '',
+          category: newPin.category || 'All',
+          tags: newPin.tags || [],
+          author: {
+            name: newPin.author?.name || 'Sumora Creator',
+            avatar: newPin.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+            email: newPin.author?.email || ''
+          },
           likesCount: 0,
           comments: [],
           aspectRatio: newPin.aspectRatio || 'aspect-[3/4]',
+          moderationStatus: 'safe',
           createdAt: serverTimestamp()
         };
 
@@ -1228,6 +1357,7 @@ export default function App() {
           title: newPin.title,
           description: newPin.description,
           imageUrl: newPin.imageUrl,
+          thumbnailUrl: newPin.thumbnailUrl || getCloudinaryThumbnailUrl(newPin.imageUrl || ''),
           category: newPin.category,
           tags: newPin.tags,
           likesCount: 0,
@@ -1240,11 +1370,204 @@ export default function App() {
         console.error("Firestore error in handleAddPin:", error);
       }
     } else {
-      // Offline local storage fallback
+      // Normal user local session preview / Offline local storage fallback
       const updated = [newPin, ...pins];
       setPins(updated);
-      const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+      const customCreated = updated.filter(p => p && p.id && typeof p.id === 'string' && (p.id.startsWith('custom-pin-') || p.id.startsWith('temp-')));
       localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
+    }
+  };
+
+  // Background Upload/Publish pin flow triggered from UploadTab
+  const handlePublishBackground = async (payload: {
+    title: string;
+    description: string;
+    tags: string[];
+    file: File | null;
+    previewUrl: string;
+    compressedBase64: string;
+  }) => {
+    const tempId = `session-pin-${Date.now()}`;
+    const initialStatus = {
+      status: 'uploading' as const,
+      title: payload.title,
+      thumbnailUrl: payload.previewUrl,
+    };
+    setUploadStatus(initialStatus);
+    
+    // Switch immediately to home feed as requested by user
+    setActiveTab('home');
+
+    try {
+      let finalImageUrl = payload.previewUrl;
+      let fileDataToSend = '';
+
+      if (payload.file) {
+        fileDataToSend = payload.compressedBase64;
+      } else if (payload.previewUrl.startsWith('data:')) {
+        fileDataToSend = payload.previewUrl;
+      } else if (payload.previewUrl.startsWith('blob:')) {
+        try {
+          const blobResponse = await fetch(payload.previewUrl);
+          const blobData = await blobResponse.blob();
+          
+          // Helper to compress image
+          const compressImageToDataUrlLocal = (file: Blob, maxDimension = 1200, quality = 0.8): Promise<string> => {
+            return new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => {
+                try {
+                  const canvas = document.createElement('canvas');
+                  let width = img.width;
+                  let height = img.height;
+                  if (width > maxDimension || height > maxDimension) {
+                    if (width > height) {
+                      height = Math.round((height * maxDimension) / width);
+                      width = maxDimension;
+                    } else {
+                      width = Math.round((width * maxDimension) / height);
+                      height = maxDimension;
+                    }
+                  }
+                  canvas.width = width;
+                  canvas.height = height;
+                  const ctx = canvas.getContext('2d');
+                  if (!ctx) { resolve(''); return; }
+                  ctx.drawImage(img, 0, 0, width, height);
+                  resolve(canvas.toDataURL('image/jpeg', quality));
+                } catch {
+                  resolve('');
+                }
+              };
+              img.onerror = () => resolve('');
+              img.src = URL.createObjectURL(file);
+            });
+          };
+          fileDataToSend = await compressImageToDataUrlLocal(blobData, 1200, 0.8);
+        } catch {
+          // ignore
+        }
+      } else {
+        fileDataToSend = payload.previewUrl;
+      }
+
+      if (!fileDataToSend) {
+        throw new Error("No image data found. Please select a photo.");
+      }
+
+      console.log("[Background Upload] Uploading image to Cloudinary...");
+      const response = await fetch('/api/upload-to-cloudinary', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ fileData: fileDataToSend }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `Upload failed with status ${response.status}`);
+      }
+
+      const data = await response.json();
+      if (!data.secure_url) {
+        throw new Error("Upload did not return secure URL from server.");
+      }
+      finalImageUrl = data.secure_url;
+      const finalThumbnailUrl = getCloudinaryThumbnailUrl(finalImageUrl);
+
+      let savedId = tempId;
+
+      if (isRealFirebase && db && currentUser) {
+        console.log("[Background Upload] Submitting metadata to secure backend submit-upload endpoint...");
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken(true) : '';
+        
+        const submitResponse = await fetch('/api/submit-upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            imageUrl: finalImageUrl,
+            thumbnailUrl: finalThumbnailUrl,
+            title: payload.title,
+            description: payload.description,
+            tags: payload.tags,
+            category: 'Aesthetic'
+          })
+        });
+
+        if (!submitResponse.ok) {
+          const errorData = await submitResponse.json().catch(() => ({}));
+          throw new Error(errorData.error || "Failed to submit metadata to database.");
+        }
+
+        const submitResult = await submitResponse.json();
+        if (submitResult.id) {
+          savedId = submitResult.id;
+        }
+      } else {
+        const mockQueueItem = {
+          id: tempId,
+          imageUrl: finalImageUrl,
+          thumbnailUrl: finalThumbnailUrl,
+          title: payload.title,
+          description: payload.description,
+          tags: payload.tags,
+          uid: currentUser?.uid || 'guest',
+          authorName: currentUser?.displayName || 'Guest User',
+          moderationStatus: 'safe',
+          createdAt: new Date().toISOString()
+        };
+        const existing = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+        localStorage.setItem('sumora_mock_upload_queue', JSON.stringify([mockQueueItem, ...existing]));
+      }
+
+      const newPinObj: Pin = {
+        id: savedId,
+        title: payload.title,
+        description: payload.description,
+        imageUrl: finalImageUrl,
+        thumbnailUrl: finalThumbnailUrl,
+        category: 'Aesthetic',
+        aspectRatio: 'aspect-[3/4]',
+        likesCount: 0,
+        comments: [],
+        author: {
+          name: currentUser?.displayName || 'Sumora Creator',
+          avatar: currentUser?.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          email: currentUser?.email || ''
+        },
+        tags: payload.tags
+      };
+
+      // Add to sessionUploadedPins
+      setSessionUploadedPins(prev => {
+        const next = [newPinObj, ...prev];
+        sessionStorage.setItem('sumora_session_uploaded_pins', JSON.stringify(next));
+        return next;
+      });
+
+      setUploadStatus({
+        status: 'success',
+        title: payload.title,
+        thumbnailUrl: finalImageUrl,
+      });
+
+      // Clear the notification after 5 seconds automatically
+      setTimeout(() => {
+        setUploadStatus(prev => prev && prev.status === 'success' ? null : prev);
+      }, 5000);
+
+    } catch (err: any) {
+      console.error("[Background Upload] Failed:", err);
+      setUploadStatus({
+        status: 'error',
+        title: payload.title,
+        thumbnailUrl: payload.previewUrl,
+        errorMsg: err.message || "Failed to upload curation.",
+      });
     }
   };
 
@@ -1317,6 +1640,9 @@ export default function App() {
     setPermissionError(null);
     setSavedPinIds([]);
     setUserLikes({});
+    if (activeTabRef.current === 'upload') {
+      setActiveTab('home');
+    }
   };
 
   const handleDeleteAccountUser = async () => {
@@ -1324,24 +1650,49 @@ export default function App() {
 
     try {
       if (isRealFirebase && db && auth?.currentUser) {
-        // 1. Delete user doc from Firestore
-        const userRef = doc(db, 'users', auth.currentUser.uid);
+        const uid = auth.currentUser.uid;
+        const userRef = doc(db, 'users', uid);
+        
+        // Backup the current user document data first for potential rollback in case auth deletion fails
+        let userDocData: any = null;
+        try {
+          const userDocSnap = await getDoc(userRef);
+          if (userDocSnap.exists()) {
+            userDocData = userDocSnap.data();
+          }
+        } catch (fetchErr) {
+          console.warn("[Firebase Auth] Could not fetch user data for backup:", fetchErr);
+        }
+
+        // Delete Firestore document first
         await deleteDoc(userRef);
         console.log('[Firebase Auth] Deleted user document from Firestore');
 
-        // 2. Delete user auth credentials
-        await deleteUser(auth.currentUser);
-        console.log('[Firebase Auth] Deleted user authentication credentials');
+        try {
+          // Attempt to delete user auth credentials
+          await deleteUser(auth.currentUser);
+          console.log('[Firebase Auth] Deleted user authentication credentials');
+        } catch (authErr: any) {
+          console.error('[Firebase Auth] deleteUser failed, rolling back Firestore user document:', authErr);
+          // Rollback Firestore user document to preserve data integrity
+          if (userDocData) {
+            await setDoc(userRef, userDocData);
+            console.log('[Firebase Auth] Successfully restored Firestore user document.');
+          }
+          throw authErr;
+        }
       }
     } catch (err: any) {
       console.error('[Firebase Auth] Failed to delete account from backend:', err);
+      let friendlyMessage = err?.message || "Failed to delete account from backend. Please try again.";
       if (err?.code === 'auth/requires-recent-login' || String(err).includes('requires-recent-login')) {
-        throw new Error("For security reasons, this sensitive action requires a recent login. Please log out and back in, then try again.");
+        friendlyMessage = "For security reasons, this sensitive action requires a recent login. Please log out and back in, then try again.";
       }
-      throw err;
+      alert(friendlyMessage);
+      return; // Stop flow and prevent local purge
     }
 
-    // Perform final client-side purge
+    // Perform final client-side purge only if backend deletion succeeds
     setCurrentUser(null);
     setPermissionError(null);
     setSavedPinIds([]);
@@ -1350,6 +1701,10 @@ export default function App() {
   };
 
   const handleDeletePin = async (pinId: string) => {
+    // Save current states for a potential rollback
+    const originalPins = [...pins];
+    const originalDeletedPinIds = [...deletedPinIds];
+
     // 1. Filter out of active local list
     const updated = pins.filter(p => p.id !== pinId);
     setPins(updated);
@@ -1361,7 +1716,7 @@ export default function App() {
       return next;
     });
 
-    const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+    const customCreated = updated.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
     localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
 
     if (isRealFirebase && db) {
@@ -1383,8 +1738,16 @@ export default function App() {
           console.warn("Failed to write Firestore delete receipt (non-fatal):", recErr);
         }
       } catch (err: any) {
-        console.log("Firestore delete failed (element might be local or permissions restricted):", err);
-        handleFirestoreError(err, OperationType.DELETE, `posts/${pinId}`);
+        console.error("Firestore delete failed. Reverting local changes. Error:", err);
+        
+        // Rollback local states
+        setPins(originalPins);
+        setDeletedPinIds(originalDeletedPinIds);
+        localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(originalDeletedPinIds));
+        const originalCustomCreated = originalPins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
+        localStorage.setItem('sumora_custom_created_pins', JSON.stringify(originalCustomCreated));
+        
+        alert(`Failed to delete pin: ${err?.message || "Permission denied or database error."}`);
       }
     }
   };
@@ -1397,7 +1760,7 @@ export default function App() {
       return p;
     });
     setPins(updated);
-    const customCreated = updated.filter(p => p.id.startsWith('custom-pin-'));
+    const customCreated = updated.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
     localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
   };
 
@@ -1485,8 +1848,42 @@ export default function App() {
     return matchesCategory && matchesSearch;
   });
 
+  // Filter session uploaded pins so they match the active categories/filters
+  const sessionUploadedFiltered = sessionUploadedPins.filter(pin => {
+    const matchesCategory = selectedCategory === 'All' || pin.category.toLowerCase() === selectedCategory.toLowerCase();
+    
+    const queryStr = searchQuery.toLowerCase().trim();
+    if (queryStr === '') return matchesCategory;
+
+    const queryParts = queryStr.split(/\s+/);
+    return queryParts.every(part => {
+      const literalMatch = 
+        pin.title.toLowerCase().includes(part) ||
+        (pin.description || '').toLowerCase().includes(part) ||
+        pin.category.toLowerCase().includes(part) ||
+        (pin.tags || []).some(tag => tag.toLowerCase().includes(part));
+      if (literalMatch) return true;
+
+      const mappedSynonyms = SEMANTIC_EXPANSIONS[part] || [];
+      if (mappedSynonyms.length > 0) {
+        return mappedSynonyms.some(synonym => 
+          pin.title.toLowerCase().includes(synonym) ||
+          (pin.description || '').toLowerCase().includes(synonym) ||
+          pin.category.toLowerCase().includes(synonym) ||
+          (pin.tags || []).some(tag => tag.toLowerCase().includes(synonym))
+        );
+      }
+      return false;
+    });
+  });
+
+  // Combine sessionUploadedPins at the absolute top of the feed, filtering duplicates
+  const finalPinsFeed = [...sessionUploadedFiltered, ...filteredPins].filter((p, index, self) => 
+    index === self.findIndex((t) => t.id === p.id)
+  );
+
   // Calculate my created pins for profile tab
-  const myCreatedPins = pins.filter(p => p.id.startsWith('custom-pin-'));
+  const myCreatedPins = pins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
 
   if (isExited) {
     return (
@@ -1540,9 +1937,9 @@ export default function App() {
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
           
           {/* Logo with Red badge */}
-          <div className="flex items-center gap-2.5 cursor-pointer select-none group" onClick={() => { setSelectedCategory('All'); setSearchQuery(''); handleNavigateTab('home'); }}>
-            <SumoraLogo className="w-9 h-9 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
-            <span className="text-2xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-red-500">
+          <div className="flex items-center gap-2 cursor-pointer select-none group" onClick={() => { setSelectedCategory('All'); setSearchQuery(''); handleNavigateTab('home'); }}>
+            <SumoraLogo className="w-8 h-8 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
+            <span className="text-xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-red-500">
               Sumora
             </span>
           </div>
@@ -1709,7 +2106,7 @@ export default function App() {
               )}
 
               {/* MASONRY PIN BOARD GRID (Matches responsive column layout) */}
-              {filteredPins.length === 0 ? (
+              {finalPinsFeed.length === 0 ? (
                 <div className="text-center py-20 px-4 bg-zinc-900/35 border border-zinc-850 rounded-3xl">
                   <Sparkles className="w-12 h-12 text-zinc-750 mx-auto mb-4 animate-bounce" />
                   <p className="font-extrabold text-lg text-zinc-300">No curators match your search</p>
@@ -1729,7 +2126,7 @@ export default function App() {
               ) : (
                 <div className="space-y-6">
                   <StableMasonryGrid
-                    items={filteredPins.slice(0, visiblePinsCount)}
+                    items={finalPinsFeed.slice(0, visiblePinsCount)}
                     renderItem={(pin) => (
                       <PinCard
                         pin={pin}
@@ -1742,11 +2139,11 @@ export default function App() {
                     )}
                   />
 
-                  {filteredPins.length > visiblePinsCount && (
+                  {finalPinsFeed.length > visiblePinsCount && (
                     <div className="py-8 text-center flex flex-col items-center justify-center gap-2.5">
                       <div className="flex items-center gap-1.5 text-zinc-500 text-[10.5px] font-mono tracking-widest uppercase animate-pulse">
                         <span className="w-1.5 h-1.5 rounded-full bg-red-650 animate-ping"></span>
-                        Scroll to discover more... ({filteredPins.length - visiblePinsCount} remaining)
+                        Scroll to discover more... ({finalPinsFeed.length - visiblePinsCount} remaining)
                       </div>
                       <div className="h-0.5 w-16 bg-gradient-to-r from-transparent via-zinc-800 to-transparent"></div>
                     </div>
@@ -1806,8 +2203,82 @@ export default function App() {
             </motion.div>
           )}
 
+          {/* TAB: UPLOAD CREATIVITY CONTENT (Only for logged-in users) */}
+          {activeTab === 'upload' && currentUser && (
+            <motion.div
+              key="upload-tab"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+            >
+              <UploadTab
+                currentUser={currentUser}
+                onNavigateTab={handleNavigateTab}
+                onStartUpload={handlePublishBackground}
+              />
+            </motion.div>
+          )}
+
         </AnimatePresence>
       </main>
+
+      {/* PERSISTENT FLOATING BOTTOM UPLOAD PROGRESS TOAST */}
+      <AnimatePresence>
+        {uploadStatus && (
+          <motion.div
+            key="upload-status-toast"
+            initial={{ opacity: 0, y: 30, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 30, scale: 0.95 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-35 bg-zinc-950/95 border border-zinc-850 rounded-2xl px-4 py-3.5 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-4 max-w-sm w-[90%]"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              {/* Thumbnail with rotating border or loader */}
+              <div className="relative w-10 h-12 rounded-lg overflow-hidden bg-zinc-900 shrink-0 border border-zinc-800">
+                <img
+                  src={uploadStatus.thumbnailUrl}
+                  alt="Upload Thumbnail"
+                  className={`w-full h-full object-cover ${uploadStatus.status === 'uploading' ? 'opacity-60' : ''}`}
+                />
+                {uploadStatus.status === 'uploading' && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase leading-none">
+                  {uploadStatus.status === 'uploading' ? 'Publishing Pin...' : uploadStatus.status === 'success' ? 'Published successfully!' : 'Upload failed'}
+                </p>
+                <p className="text-xs font-bold text-white truncate leading-snug mt-1">
+                  {uploadStatus.title}
+                </p>
+                {uploadStatus.status === 'error' && (
+                  <p className="text-[9px] text-red-400 font-mono mt-0.5 truncate leading-none">
+                    {uploadStatus.errorMsg}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Close or Checkmark */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {uploadStatus.status === 'success' && (
+                <div className="w-5 h-5 bg-emerald-500/25 border border-emerald-500/40 rounded-full flex items-center justify-center text-emerald-400">
+                  <Check className="w-3 h-3 stroke-[3px]" />
+                </div>
+              )}
+              <button
+                onClick={() => setUploadStatus(null)}
+                className="p-1.5 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-white rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 3. PERSISTENT COMFY FLOATING BOTTOM NAV BAR */}
       <footer className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 bg-zinc-950/80 border border-zinc-800/80 rounded-full px-5 py-3 shadow-2xl backdrop-blur-lg flex items-center justify-around gap-8 max-w-sm w-[90%]">
@@ -1838,6 +2309,22 @@ export default function App() {
             <motion.div layoutId="navMarker" className="absolute -bottom-1 w-1 h-1 bg-white rounded-full" />
           )}
         </button>
+
+        {/* Navigation Upload Icon (Only for logged-in users) */}
+        {currentUser && (
+          <button
+            onClick={() => handleNavigateTab('upload')}
+            className={`flex flex-col items-center justify-center p-1.5 rounded-full transition-all cursor-pointer relative ${
+              activeTab === 'upload' ? 'text-white scale-110' : 'text-zinc-500 hover:text-zinc-400'
+            }`}
+            title="Upload Curation"
+          >
+            <Plus className="w-5.5 h-5.5" />
+            {activeTab === 'upload' && (
+              <motion.div layoutId="navMarker" className="absolute -bottom-1 w-1 h-1 bg-white rounded-full" />
+            )}
+          </button>
+        )}
 
         {/* Navigation Profile Icon */}
         <button
@@ -2120,7 +2607,19 @@ export default function App() {
                     }
                   } catch (err: any) {
                     console.error("Error signing in inside bottom sheet:", err);
-                    setLoginError(err?.message || "Failed to sign in with Google.");
+                    const errCode = err?.code || '';
+                    const errMsg = err?.message || '';
+                    if (
+                      errCode === 'auth/popup-closed-by-user' || 
+                      errCode === 'auth/cancelled-popup-request' ||
+                      errMsg.includes('popup-closed-by-user') ||
+                      errMsg.includes('cancelled-popup-request')
+                    ) {
+                      // Gracefully handle cancelled/closed popup without listing red error alerts
+                      setLoginError(null);
+                    } else {
+                      setLoginError(err?.message || "Failed to sign in with Google.");
+                    }
                   } finally {
                     setLoginLoading(false);
                   }

@@ -9,13 +9,13 @@ export default function SumoraLogo({ className = "w-24 h-24", id }: SumoraLogoPr
   return (
     <div 
       id={id} 
-      className={`${className} overflow-hidden rounded-full flex items-center justify-center bg-zinc-950 transition-all duration-300 select-none shadow-md border border-zinc-900/50 hover:brightness-110 active:scale-95`}
+      className={`${className} flex items-center justify-center transition-all duration-300 select-none hover:brightness-115 hover:scale-105 active:scale-95`}
     >
       <svg 
         viewBox="0 0 512 512" 
         xmlns="http://www.w3.org/2000/svg"
-        className="w-full h-full object-contain p-1.5 select-none"
-        style={{ pointerEvents: 'none' }}
+        className="w-full h-full object-contain select-none filter drop-shadow-2xl"
+        style={{ pointerEvents: 'none', overflow: 'visible' }}
       >
         {/* Red Squircle */}
         <rect

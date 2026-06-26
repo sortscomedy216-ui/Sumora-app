@@ -32,17 +32,47 @@ export default function Splash({ onComplete }: SplashProps) {
           animate={{ rotate: 0, scale: 1 }}
           transition={{ type: "spring", damping: 14, delay: 0.2 }}
         >
-          <SumoraLogo className="w-32 h-32 md:w-36 md:h-36 drop-shadow-2xl shadow-zinc-500/10" />
+          <SumoraLogo className="w-20 h-20 md:w-24 md:h-24 drop-shadow-2xl shadow-zinc-500/10" />
         </motion.div>
 
         <motion.h1
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.5, duration: 0.7, ease: "easeOut" }}
-          className="text-5xl font-black tracking-tight text-white mt-6 font-sans select-none"
+          className="text-3xl md:text-4xl font-black tracking-tight text-white mt-4 font-sans select-none"
         >
           Sumora
         </motion.h1>
+      </motion.div>
+
+      {/* VedoWorld bottom branding (like Meta branding at bottom of Facebook/Instagram splash screens) */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.8, duration: 0.8, ease: "easeOut" }}
+        className="absolute bottom-10 flex flex-col items-center gap-1.5 z-10"
+      >
+        {/* Actual Google Drive Image Logo with multi-tier high-performance fallbacks */}
+        <div className="w-8 h-8 flex items-center justify-center rounded-lg overflow-hidden select-none">
+          <img 
+            src="https://lh3.googleusercontent.com/d/1tY9uVMKkL5Cn3tOUU94MI67PYFVUwUHq" 
+            alt="VedoWorld Logo" 
+            className="w-full h-full object-contain filter drop-shadow-[0_1px_5px_rgba(255,255,255,0.2)]"
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              const target = e.target as HTMLImageElement;
+              const fallbackUrl = "https://drive.google.com/thumbnail?sz=w120&id=1tY9uVMKkL5Cn3tOUU94MI67PYFVUwUHq";
+              if (target.src !== fallbackUrl) {
+                target.src = fallbackUrl;
+              }
+            }}
+          />
+        </div>
+
+        {/* VedoWorld clean branding text styled exactly like Meta branding */}
+        <span className="text-[8px] font-bold tracking-[0.28em] uppercase text-zinc-500 font-sans select-none">
+          vedoworld
+        </span>
       </motion.div>
     </div>
   );

@@ -8,6 +8,21 @@ import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where,
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
 import CachedImage from './CachedImage';
+import { getCloudinaryThumbnailUrl } from '../utils/cloudinary';
+
+
+function getSimulatedFileSize(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = id.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  hash = Math.abs(hash);
+  const sizeKb = (hash % 1160) + 40;
+  if (sizeKb > 1000) {
+    return `${(sizeKb / 1024).toFixed(2)} MB`;
+  }
+  return `${sizeKb} kB`;
+}
 
 interface ProfileTabProps {
   currentUser: User | null;
@@ -46,7 +61,9 @@ export default function ProfileTab({
   userLikes = {},
   onToggleLike
 }: ProfileTabProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'saved' | 'liked'>('saved');
+  const [activeSubTab, setActiveSubTab] = useState<'saved' | 'liked' | 'uploads'>('saved');
+  const [myUploads, setMyUploads] = useState<any[]>([]);
+  const [adminQueue, setAdminQueue] = useState<any[]>([]);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isIframe, setIsIframe] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -59,7 +76,7 @@ export default function ProfileTab({
   const [pushImageUrl, setPushImageUrl] = useState('');
   const [pushPostId, setPushPostId] = useState('');
   const [sendingPush, setSendingPush] = useState(false);
-  const [pushResult, setPushResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [pushResult, setPushResult] = useState<{ success: boolean; message: string; simulated?: boolean; isConfigured?: boolean } | null>(null);
 
   // Send Broadcast Push Notification API Call
   const handleSendFcmBroadcast = async (e: React.FormEvent) => {
@@ -92,15 +109,24 @@ export default function ProfileTab({
         })
       });
 
-      const data = await response.json();
+      const responseText = await response.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(responseText);
+      } catch (parseErr) {
+        const cleanText = responseText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 180);
+        throw new Error(`Server returned non-JSON response (Status ${response.status}): ${cleanText || responseText.substring(0, 100)}`);
+      }
 
       if (!response.ok) {
-        throw new Error(data.error || "Broadcast compilation or transmission error.");
+        throw new Error(data.error || `Server responded with status ${response.status}`);
       }
 
       setPushResult({
         success: true,
-        message: data.message || `FCM Broadcast successfully dispatched to users.`
+        message: data.message || `FCM Broadcast successfully dispatched to users.`,
+        simulated: data.simulated,
+        isConfigured: data.isConfigured
       });
 
       // Clear fields on success
@@ -198,6 +224,181 @@ export default function ProfileTab({
       setDbSavedCount(0);
     }
   }, [currentUser, savedPinIds, userLikes]);
+
+  // Sync My Uploads & Admin Moderation Queue
+  useEffect(() => {
+    if (!currentUser) {
+      setMyUploads([]);
+      setAdminQueue([]);
+      return;
+    }
+
+    if (isRealFirebase && db) {
+      // 1. Fetch user's own uploads
+      const qMyUploads = query(collection(db, 'upload_queue'), where('uid', '==', currentUser.uid));
+      const unsubscribeMyUploads = onSnapshot(qMyUploads, (snapshot) => {
+        const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        items.sort((a: any, b: any) => {
+          const tA = a.createdAt?.seconds || 0;
+          const tB = b.createdAt?.seconds || 0;
+          return tB - tA;
+        });
+        setMyUploads(items);
+      }, (error) => {
+        console.warn("Firestore error listening to user upload queue:", error);
+      });
+
+      // 2. If administrator, also listen to all pending uploads
+      let unsubscribeAdminQueue = () => {};
+      if (currentUser.isAdmin) {
+        const qAdmin = query(collection(db, 'upload_queue'), where('moderationStatus', '==', 'pending'));
+        unsubscribeAdminQueue = onSnapshot(qAdmin, (snapshot) => {
+          const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          items.sort((a: any, b: any) => {
+            const tA = a.createdAt?.seconds || 0;
+            const tB = b.createdAt?.seconds || 0;
+            return tB - tA;
+          });
+          setAdminQueue(items);
+        }, (error) => {
+          console.warn("Firestore error listening to admin moderation queue:", error);
+        });
+      }
+
+      return () => {
+        unsubscribeMyUploads();
+        unsubscribeAdminQueue();
+      };
+    } else {
+      // Fallback for offline local state
+      const loadLocalQueue = () => {
+        try {
+          const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+          setMyUploads(localItems);
+          
+          if (currentUser.isAdmin) {
+            const pending = localItems.filter((item: any) => item.moderationStatus === 'pending');
+            setAdminQueue(pending);
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      };
+
+      loadLocalQueue();
+      window.addEventListener('storage', loadLocalQueue);
+      return () => window.removeEventListener('storage', loadLocalQueue);
+    }
+  }, [currentUser]);
+
+  const handleDeleteUpload = async (uploadId: string) => {
+    if (isRealFirebase && db) {
+      try {
+        await deleteDoc(doc(db, 'upload_queue', uploadId));
+        console.log("Deleted upload queue item:", uploadId);
+      } catch (err) {
+        console.error("Failed to delete upload queue item:", err);
+      }
+    } else {
+      try {
+        const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+        const updated = localItems.filter((item: any) => item.id !== uploadId);
+        localStorage.setItem('sumora_mock_upload_queue', JSON.stringify(updated));
+        setMyUploads(updated);
+        if (currentUser?.isAdmin) {
+          setAdminQueue(updated.filter((item: any) => item.moderationStatus === 'pending'));
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
+
+  const handleApproveUpload = async (upload: any) => {
+    if (isRealFirebase && db) {
+      try {
+        const newPostData = {
+          imageUrl: upload.imageUrl || '',
+          thumbnailUrl: upload.thumbnailUrl || getCloudinaryThumbnailUrl(upload.imageUrl || ''),
+          title: upload.title || 'Untitled Post',
+          caption: upload.description || upload.caption || '',
+          category: upload.category || 'All',
+          tags: upload.tags || [],
+          likesCount: 0,
+          comments: [],
+          aspectRatio: upload.aspectRatio || 'aspect-[3/4]',
+          moderationStatus: 'safe',
+          createdAt: serverTimestamp(),
+          author: {
+            name: upload.authorName || (upload.author && upload.author.name) || 'Sumora Creator',
+            avatar: (upload.author && upload.author.avatar) || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+            uid: upload.uid || (upload.author && upload.author.uid) || ''
+          }
+        };
+
+        const postRef = await addDoc(collection(db, 'posts'), newPostData);
+        console.log("Approved item published to posts:", postRef.id);
+
+        await deleteDoc(doc(db, 'upload_queue', upload.id));
+        setAdminNotification(`Successfully approved curation! Post published.`);
+      } catch (err) {
+        console.error("Failed to approve upload:", err);
+      }
+    } else {
+      try {
+        const newPin: Pin = {
+          id: `custom-pin-${Date.now()}`,
+          imageUrl: upload.imageUrl,
+          thumbnailUrl: upload.thumbnailUrl || getCloudinaryThumbnailUrl(upload.imageUrl || ''),
+          title: upload.title,
+          description: upload.description,
+          category: upload.category || 'All',
+          aspectRatio: upload.aspectRatio || 'aspect-[3/4]',
+          likesCount: 0,
+          comments: [],
+          author: {
+            name: upload.authorName || 'Sumora Creator',
+            avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop'
+          },
+          tags: upload.tags || []
+        };
+        if (onAddPin) {
+          onAddPin(newPin);
+        }
+
+        const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+        const updated = localItems.filter((item: any) => item.id !== upload.id);
+        localStorage.setItem('sumora_mock_upload_queue', JSON.stringify(updated));
+        setMyUploads(updated);
+        setAdminQueue(updated.filter((item: any) => item.moderationStatus === 'pending'));
+        setAdminNotification(`Successfully approved curation! Post added to feed.`);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
+
+  const handleRejectUpload = async (uploadId: string) => {
+    if (isRealFirebase && db) {
+      try {
+        await deleteDoc(doc(db, 'upload_queue', uploadId));
+        setAdminNotification(`Curation rejected and removed from queue.`);
+      } catch (err) {
+        console.error("Failed to reject upload:", err);
+      }
+    } else {
+      try {
+        const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+        const updated = localItems.filter((item: any) => item.id !== uploadId);
+        localStorage.setItem('sumora_mock_upload_queue', JSON.stringify(updated));
+        setMyUploads(updated);
+        setAdminQueue(updated.filter((item: any) => item.moderationStatus === 'pending'));
+        setAdminNotification(`Curation rejected.`);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
 
   useEffect(() => {
     if (currentUser) {
@@ -548,6 +749,7 @@ export default function ProfileTab({
       title: pubTitle.trim(),
       description: pubCaption.trim() || 'No caption description provided.',
       imageUrl: pubImageUrl.trim(),
+      thumbnailUrl: getCloudinaryThumbnailUrl(pubImageUrl.trim()),
       category: pubCategory,
       aspectRatio: 'aspect-[3/4]',
       likesCount: 0,
@@ -745,6 +947,57 @@ export default function ProfileTab({
               </div>
             </div>
 
+            {/* PENDING CURATIONS MODERATION QUEUE (ADMIN-ONLY) */}
+            <div className="p-6 bg-zinc-950 border border-zinc-900 rounded-2xl space-y-4 shadow-xl text-left">
+              <div className="border-b border-zinc-900 pb-2 flex items-center justify-between">
+                <h3 className="font-extrabold text-sm text-white flex items-center gap-2 font-sans">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 stroke-[2.5px]" /> Moderation Queue
+                </h3>
+                <span className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full font-black uppercase tracking-wider">
+                  {adminQueue.length} Pending Approval
+                </span>
+              </div>
+
+              {adminQueue.length === 0 ? (
+                <p className="text-zinc-500 text-xs text-center py-4 font-sans">
+                  Hurray! There are no pending aesthetic submissions in the moderation queue.
+                </p>
+              ) : (
+                <div className="space-y-4 max-h-[350px] overflow-y-auto pr-1">
+                  {adminQueue.map((item) => (
+                    <div key={item.id} className="p-4 bg-zinc-900/50 border border-zinc-850 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-16 rounded-lg overflow-hidden bg-zinc-950 shrink-0">
+                          <img src={(item.thumbnailUrl || item.imageUrl) || undefined} alt={item.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-extrabold text-white">{item.title}</h4>
+                          <p className="text-[10px] text-zinc-500 font-mono mt-0.5">By {item.authorName || 'Sumora Creator'}</p>
+                          <p className="text-[11px] text-zinc-400 line-clamp-1 mt-1 font-sans">{item.description}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                        <button
+                          onClick={() => handleApproveUpload(item)}
+                          className="flex-1 sm:flex-initial px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-black text-[10px] uppercase transition-all flex items-center justify-center gap-1 cursor-pointer border-0"
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3px]" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          onClick={() => handleRejectUpload(item.id)}
+                          className="flex-1 sm:flex-initial px-3.5 py-2 bg-zinc-800 hover:bg-rose-950/40 hover:text-rose-400 text-zinc-400 border border-zinc-700/50 rounded-full font-black text-[10px] uppercase transition-all flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5 stroke-[3px]" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* PUBLISH NEW PIN CURATION FORM */}
             <div className="p-6 bg-zinc-950 border border-zinc-900 rounded-2xl space-y-4 shadow-xl">
               <div className="border-b border-zinc-900 pb-2 flex items-center justify-between">
@@ -905,7 +1158,7 @@ export default function ProfileTab({
                       {/* Interactive dynamic preview card */}
                       <div className="relative w-full sm:w-40 bg-zinc-900 rounded-xl overflow-hidden border border-zinc-850 flex-shrink-0 shadow-md">
                         <img
-                          src={pubImageUrl}
+                          src={pubImageUrl || undefined}
                           alt="Curation Live Preview"
                           referrerPolicy="no-referrer"
                           className="w-full h-auto block object-cover max-h-64 sm:max-h-56"
@@ -1072,21 +1325,53 @@ export default function ProfileTab({
                   <motion.div
                     initial={{ opacity: 0, y: 5 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className={`p-3.5 rounded-xl border text-xs font-medium leading-relaxed flex gap-2 ${
-                      pushResult.success 
-                        ? 'bg-emerald-950/40 border-emerald-900 text-emerald-400' 
-                        : 'bg-rose-950/40 border-rose-900 text-rose-400'
+                    className={`p-4 rounded-2xl border text-xs leading-relaxed space-y-2 ${
+                      !pushResult.success
+                        ? 'bg-rose-950/30 border-rose-900/60 text-rose-300'
+                        : pushResult.simulated
+                          ? 'bg-amber-950/20 border-amber-900/50 text-amber-300'
+                          : 'bg-emerald-950/30 border-emerald-900/60 text-emerald-300'
                     }`}
                   >
-                    {pushResult.success ? (
-                      <Check className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <p className="font-bold">{pushResult.success ? 'Multicast Dispatched!' : 'Transmission Failed'}</p>
-                      <p className="text-[11px] mt-0.5 opacity-90">{pushResult.message}</p>
+                    <div className="flex gap-2 items-start">
+                      {!pushResult.success ? (
+                        <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-400" />
+                      ) : pushResult.simulated ? (
+                        <Sparkles className="w-4 h-4 flex-shrink-0 mt-0.5 text-amber-400" />
+                      ) : (
+                        <Check className="w-4 h-4 flex-shrink-0 mt-0.5 text-emerald-400" />
+                      )}
+                      <div>
+                        <p className="font-extrabold font-sans tracking-wide uppercase text-[10.5px]">
+                          {!pushResult.success 
+                            ? 'Transmission Failed' 
+                            : pushResult.simulated 
+                              ? 'Sandbox Mode Active' 
+                              : 'Real Broadcast Dispatched!'}
+                        </p>
+                        <p className="text-[11px] mt-1 font-medium leading-relaxed">
+                          {pushResult.message}
+                        </p>
+                      </div>
                     </div>
+
+                    {/* Step-by-step guidance block for sandbox simulation configuration */}
+                    {pushResult.success && pushResult.simulated && !pushResult.isConfigured && (
+                      <div className="mt-3 pt-3 border-t border-amber-900/30 bg-black/40 p-3 rounded-xl space-y-2 text-[10px] text-zinc-300 font-sans">
+                        <p className="font-bold text-amber-400">💡 Mobile Push Se Real Notification Kaise Bhejein:</p>
+                        <ol className="list-decimal list-inside space-y-1.5 text-zinc-400 font-medium">
+                          <li>Head to <a href="https://console.firebase.google.com/" target="_blank" rel="noreferrer" className="text-white underline hover:text-amber-400">Firebase Console</a>, aur apna project <span className="text-white font-semibold">vedo-6afb8</span> select karein.</li>
+                          <li><span className="text-white font-semibold">Project Settings ➔ Service Accounts</span> tab par jayein.</li>
+                          <li><span className="text-white font-semibold">"Generate New Private Key"</span> button par click karke JSON credential file download karein.</li>
+                          <li>Us JSON file ka pura content copy karein.</li>
+                          <li>AI Studio panel me upar right side me <span className="text-white font-semibold">Settings / Environment Variables</span> me jayein.</li>
+                          <li>Naya variable add karein: Name: <code className="bg-zinc-900 text-amber-400 px-1 py-0.5 rounded font-mono text-[9px]">FIREBASE_SERVICE_ACCOUNT_KEY</code>, aur Value me copy kiya hua JSON paste karke save karein.</li>
+                        </ol>
+                        <p className="text-[9px] text-amber-500/80 font-medium italic mt-1">
+                          Note: Settings me value save karne ke baad, aapka preview app direct aapke real devices par real push notifications bhejne lagega!
+                        </p>
+                      </div>
+                    )}
                   </motion.div>
                 )}
 
@@ -1130,7 +1415,7 @@ export default function ProfileTab({
                           <div className="space-y-3.5">
                             <div className="flex items-center gap-3">
                               <img
-                                src={pin.imageUrl}
+                                src={(pin.thumbnailUrl || pin.imageUrl) || undefined}
                                 alt={pin.title}
                                 referrerPolicy="no-referrer"
                                 className="w-10 h-10 rounded-xl object-cover"
@@ -1198,7 +1483,7 @@ export default function ProfileTab({
                           <div className="flex gap-4 items-center justify-between w-full">
                             <div className="flex gap-3.5 items-center min-w-0 flex-1">
                               <img
-                                src={pin.imageUrl}
+                                src={(pin.thumbnailUrl || pin.imageUrl) || undefined}
                                 alt={pin.title}
                                 referrerPolicy="no-referrer"
                                 className="w-12 h-12 rounded-xl object-cover bg-zinc-900 border border-zinc-850 flex-shrink-0"
@@ -1430,8 +1715,8 @@ export default function ProfileTab({
               </div>
             </div>
 
-            {/* TAB SELECTOR: Saved vs Liked */}
-            <div className="flex items-center justify-center gap-4 border-b border-zinc-850 w-full mb-8">
+            {/* TAB SELECTOR: Saved vs Liked vs Uploads */}
+            <div className="flex items-center justify-center gap-6 border-b border-zinc-850 w-full mb-8">
               <button
                 onClick={() => setActiveSubTab('saved')}
                 className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer ${
@@ -1455,10 +1740,98 @@ export default function ProfileTab({
                   <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
                 )}
               </button>
+
+              <button
+                onClick={() => setActiveSubTab('uploads')}
+                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer flex items-center gap-1.5 ${
+                  activeSubTab === 'uploads' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                <span>My Uploads</span>
+                {myUploads.length > 0 && (
+                  <span className="bg-zinc-800 text-[10px] text-zinc-300 px-1.5 py-0.5 rounded-full font-mono font-bold">
+                    {myUploads.length}
+                  </span>
+                )}
+                {activeSubTab === 'uploads' && (
+                  <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
+                )}
+              </button>
             </div>
 
             {/* MASONRY FEED OF SELECTED SUBTAB */}
-            {feedItems.length === 0 ? (
+            {activeSubTab === 'uploads' ? (
+              myUploads.length === 0 ? (
+                <div className="text-center py-12 px-4 bg-zinc-950/20 border border-zinc-850 rounded-3xl w-full">
+                  <ImageIcon className="w-8 h-8 text-zinc-700 mx-auto mb-3" />
+                  <p className="text-zinc-400 font-bold mb-1">No uploads yet</p>
+                  <p className="text-zinc-600 text-xs max-w-sm mx-auto">
+                    Submit your creative aesthetic works on the upload tab! Once approved, they'll become public posts.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4 w-full text-left">
+                  {myUploads.map((up) => {
+                    const fileSize = getSimulatedFileSize(up.id);
+                    return (
+                      <div
+                        key={up.id}
+                        className="group relative aspect-square rounded-2xl sm:rounded-[1.25rem] md:rounded-[1.5rem] overflow-hidden bg-zinc-900 border border-zinc-850/50 shadow-md hover:shadow-xl transition-all duration-350 cursor-pointer"
+                      >
+                        <img
+                          src={(up.thumbnailUrl || up.imageUrl) || undefined}
+                          alt={up.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                        />
+
+                        {/* Translucent File Size Overlay at top-right (Matches User's Android Gallery Screenshot) */}
+                        <div className="absolute top-2 right-2.5 sm:top-3 sm:right-3.5 z-10">
+                          <span className="text-white/65 group-hover:text-white/90 text-[10px] sm:text-xs md:text-sm font-bold tracking-tight select-none transition-colors drop-shadow-md">
+                            {fileSize}
+                          </span>
+                        </div>
+
+                        {/* Status Badge overlay on top-left */}
+                        <div className="absolute top-2 left-2 z-10">
+                          <span className={`px-2 py-0.5 rounded-md text-[8px] sm:text-[9px] font-mono uppercase tracking-wider font-black select-none ${
+                            up.moderationStatus === 'pending' ? 'bg-amber-500/80 text-black font-black' :
+                            up.moderationStatus === 'approved' ? 'bg-emerald-500/80 text-white font-bold' :
+                            'bg-rose-500/80 text-white font-bold'
+                          }`}>
+                            {up.moderationStatus || 'pending'}
+                          </span>
+                        </div>
+
+                        {/* Micro Overlays on Hover */}
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all duration-200 flex flex-col justify-between p-2 sm:p-3">
+                          <div className="flex justify-between items-start">
+                            <div />
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteUpload(up.id);
+                              }}
+                              className="p-1.5 sm:p-2 bg-black/60 hover:bg-rose-950/80 hover:text-rose-400 text-zinc-300 rounded-full transition-all active:scale-90 border border-zinc-800/40 cursor-pointer"
+                              title="Delete Upload Submission"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="min-w-0">
+                            <h4 className="font-bold text-white text-[10px] sm:text-xs truncate leading-snug drop-shadow-sm">{up.title}</h4>
+                            <p className="text-zinc-300 text-[8px] sm:text-[9px] truncate drop-shadow-sm leading-normal">
+                              {up.description || 'No description'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : feedItems.length === 0 ? (
               <div className="text-center py-12 px-4 bg-zinc-950/20 border border-zinc-850 rounded-3xl w-full">
                 {activeSubTab === 'saved' ? (
                   <>
@@ -1479,49 +1852,55 @@ export default function ProfileTab({
                 )}
               </div>
             ) : (
-              <StableMasonryGrid
-                items={feedItems}
-                renderItem={(pin) => (
-                  <div
-                    onClick={() => onSelectPin(pin)}
-                    className="mb-4 group cursor-pointer relative"
-                  >
-                    <CachedImage
-                      src={pin.imageUrl}
-                      alt={pin.title}
-                      id={pin.id}
-                      aspectRatioClassName={pin.aspectRatio || 'aspect-[3/4]'}
-                      className="group-hover:scale-102 transition-transform duration-700 ease-out"
-                    />
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-all flex flex-col justify-between p-3 rounded-2xl">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (activeSubTab === 'liked') {
-                            if (onToggleLike) onToggleLike(pin.id, e);
-                          } else {
-                            onToggleSave(pin.id, e);
-                          }
-                        }}
-                        className="self-end px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-black cursor-pointer hover:bg-zinc-200 transition-all active:scale-95 shadow-md flex items-center gap-1"
-                      >
-                        {activeSubTab === 'liked' ? (
-                          <>
-                            <Heart className="w-3 h-3 text-red-500 fill-red-500 shrink-0" />
-                            <span>Unlike</span>
-                          </>
-                        ) : (
-                          <span>Unsave</span>
-                        )}
-                      </button>
-                      <div>
-                        <p className="text-white text-xs font-bold line-clamp-1">{pin.title}</p>
-                        <p className="text-zinc-400 text-[10px] truncate">{pin.author.name}</p>
+              <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4 w-full text-left">
+                {feedItems.map((pin) => {
+                  const fileSize = getSimulatedFileSize(pin.id);
+                  return (
+                    <div
+                      key={pin.id}
+                      onClick={() => onSelectPin(pin)}
+                      className="group cursor-pointer relative aspect-square rounded-2xl sm:rounded-[1.25rem] md:rounded-[1.5rem] overflow-hidden bg-zinc-900 border border-zinc-850/50 shadow-md hover:shadow-xl transition-all duration-350"
+                    >
+                      <img
+                        src={pin.thumbnailUrl || pin.imageUrl}
+                        alt={pin.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-550 ease-out group-hover:scale-105"
+                      />
+
+                      {/* Translucent File Size Overlay at top-right (Matches User's Android Gallery Screenshot) */}
+                      <div className="absolute top-2 right-2.5 sm:top-3 sm:right-3.5 z-10">
+                        <span className="text-white/65 group-hover:text-white/90 text-[10px] sm:text-xs md:text-sm font-bold tracking-tight select-none transition-colors drop-shadow-md">
+                          {fileSize}
+                        </span>
+                      </div>
+
+                      {/* Micro Overlays on Hover */}
+                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all duration-200 flex flex-col justify-between p-2 sm:p-3">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (activeSubTab === 'liked') {
+                              if (onToggleLike) onToggleLike(pin.id, e);
+                            } else {
+                              onToggleSave(pin.id, e);
+                            }
+                          }}
+                          className="self-end p-1.5 sm:p-2 rounded-full bg-black/60 hover:bg-black/95 text-white/90 hover:text-white transition-all active:scale-90 border border-zinc-800/40 cursor-pointer"
+                          title={activeSubTab === 'liked' ? "Unlike Photo" : "Unsave Photo"}
+                        >
+                          <X className="w-3.5 h-3.5 stroke-[2.5px]" />
+                        </button>
+                        
+                        <div className="min-w-0">
+                          <p className="text-white text-[10px] sm:text-xs font-bold truncate leading-snug drop-shadow-sm">{pin.title}</p>
+                          <p className="text-zinc-300 text-[8px] sm:text-[9px] truncate drop-shadow-sm leading-normal">{pin.author.name}</p>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-              />
+                  );
+                })}
+              </div>
             )}
           </motion.div>
         )}

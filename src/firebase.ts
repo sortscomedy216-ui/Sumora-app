@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
 // @ts-ignore
 import firebaseConfig from './firebase-applet-config.json';
 
@@ -140,7 +140,15 @@ if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
   try {
     app = getApps().length === 0 ? initializeApp(activeConfig) : getApp();
     auth = getAuth(app);
-    db = getFirestore(app);
+    try {
+      db = initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+      });
+      console.log('[FIREBASE AUDIT] Firestore initialized with experimentalForceLongPolling: true');
+    } catch (fsErr) {
+      console.warn('[FIREBASE AUDIT] Failed to initializeFirestore with long polling, falling back to getFirestore:', fsErr);
+      db = getFirestore(app);
+    }
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({
       prompt: 'select_account'

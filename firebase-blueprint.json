@@ -36,11 +36,43 @@
       },
       "required": ["name", "createdAt"]
     },
-    "Post": {
-      "title": "Visual Pin Post",
-      "description": "Interactive Pinterest curation posts detailing categories, likes counts, and image arrays",
+    "Topic": {
+      "title": "Topic Tag",
+      "description": "Multi-select tag topics created by Admin for pin cataloging and search",
       "type": "object",
       "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "name", "createdAt", "createdBy"]
+    },
+    "UploadQueue": {
+      "title": "Upload Queue Entry",
+      "description": "A draft pin submitted by users awaiting Bot/Admin moderation and Cloudinary URLs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "author": { "type": "object" },
+        "moderationStatus": { "type": "string", "enum": ["pending", "bot_scanning", "admin_review", "safe", "unsafe"] },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "uid": { "type": "string" }
+      },
+      "required": ["id", "imageUrl", "title", "description", "category", "author", "moderationStatus", "createdAt", "uid"]
+    },
+    "Post": {
+      "title": "Visual Pin Post",
+      "description": "Approved Pinterest curation posts detailing categories, likes counts, moderation status and image URLs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
         "imageUrl": { "type": "string" },
         "title": { "type": "string" },
         "caption": { "type": "string" },
@@ -50,9 +82,12 @@
         "comments": { "type": "array" },
         "aspectRatio": { "type": "string" },
         "author": { "type": "object" },
+        "moderationStatus": { "type": "string", "enum": ["safe"] },
+        "moderatedAt": { "type": "string" },
+        "moderatedBy": { "type": "string" },
         "createdAt": { "type": "string" }
       },
-      "required": ["imageUrl", "title", "caption", "category", "likesCount", "comments", "aspectRatio", "author", "createdAt"]
+      "required": ["id", "imageUrl", "title", "caption", "category", "likesCount", "comments", "aspectRatio", "author", "moderationStatus", "createdAt"]
     },
     "Like": {
       "title": "Post Reaction Like",
@@ -75,6 +110,21 @@
         "createdAt": { "type": "string" }
       },
       "required": ["uid", "postId", "createdAt"]
+    },
+    "Report": {
+      "title": "Content Report",
+      "description": "User reports for flags or violations of safety guidelines on posts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "postId": { "type": "string" },
+        "reportedBy": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "postId", "reportedBy", "reason", "status", "createdAt"]
     },
     "FcmToken": {
       "title": "FCM Device Token",
@@ -101,11 +151,19 @@
     },
     "categories/{categoryName}": {
       "schema": "Category",
-      "description": "Indication of administrative categories curated inside the Sumora explorer dashboard"
+      "description": "Dynamic categories list inside the Sumora explorer dashboard, editable only by Admins"
+    },
+    "topics/{topicId}": {
+      "schema": "Topic",
+      "description": "Global multi-select tag topics curated by Admins for Pin categorization and searches"
+    },
+    "upload_queue/{queueId}": {
+      "schema": "UploadQueue",
+      "description": "Temporary user uploads undergoing safe automation check and Admin verification prior to public feeds publishing"
     },
     "posts/{postId}": {
       "schema": "Post",
-      "description": "Shared visual image postings with attributes, captions, and comments"
+      "description": "Approved Pinterest curation posts visible publicly on the feed"
     },
     "likes/{uid_postId}": {
       "schema": "Like",
@@ -114,6 +172,10 @@
     "saved_posts/{uid_postId}": {
       "schema": "SavedPost",
       "description": "Saves associations tracking specific lists of boards cataloged by authentic users"
+    },
+    "reports/{reportId}": {
+      "schema": "Report",
+      "description": "Explorer flags or complaints reporting inappropriate posts, routing straight to Admin review"
     },
     "fcm_tokens/{tokenId}": {
       "schema": "FcmToken",

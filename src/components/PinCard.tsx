@@ -25,7 +25,7 @@ export default function PinCard({
       {/* Visual Image container with Natural Aspect Ratio (Uncropped) */}
       <div className="relative rounded-2xl overflow-hidden select-none">
         <CachedImage
-          src={pin.imageUrl}
+          src={pin.thumbnailUrl || pin.imageUrl}
           alt={pin.title}
           id={pin.id}
           aspectRatioClassName={pin.aspectRatio || 'aspect-[3/4]'}

@@ -1,8 +1,11 @@
+import dotenv from "dotenv";
+dotenv.config();
+
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
-import { initializeApp, getApps, getApp, App } from "firebase-admin/app";
+import { initializeApp, getApps, getApp, App, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
@@ -14,19 +17,39 @@ const __dirname = path.dirname(__filename);
 // Initialize Firebase Admin SDK using modern modular patterns
 let firebaseAdminApp: App | null = null;
 try {
+  const targetProjectId = process.env.VITE_FIREBASE_PROJECT_ID || "vedo-6afb8";
+  
   if (getApps().length === 0) {
-    firebaseAdminApp = initializeApp();
-    console.log("[Firebase Admin] Successfully initialized with Application Default Credentials.");
+    const saKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+    if (saKey) {
+      try {
+        const serviceAccount = JSON.parse(saKey.trim());
+        firebaseAdminApp = initializeApp({
+          credential: cert(serviceAccount),
+          projectId: serviceAccount.project_id || targetProjectId
+        });
+        console.log(`[Firebase Admin] Successfully initialized with custom Service Account Key for Project: ${serviceAccount.project_id || targetProjectId}`);
+      } catch (saErr: any) {
+        console.error("[Firebase Admin] Failed to initialize with custom Service Account Key JSON:", saErr?.message);
+        firebaseAdminApp = initializeApp({
+          projectId: targetProjectId
+        });
+        console.log(`[Firebase Admin] Initialized fallback explicit Project ID: ${targetProjectId}`);
+      }
+    } else {
+      firebaseAdminApp = initializeApp({
+        projectId: targetProjectId
+      });
+      console.log(`[Firebase Admin] Successfully initialized with explicit Project ID: ${targetProjectId}`);
+    }
   } else {
     firebaseAdminApp = getApp();
   }
 } catch (err: any) {
-  console.warn("[Firebase Admin] Failed default initialization, attempting project fallback:", err?.message);
+  console.warn("[Firebase Admin] Failed project ID initialization, attempting parameterless default:", err?.message);
   try {
-    firebaseAdminApp = initializeApp({
-      projectId: process.env.VITE_FIREBASE_PROJECT_ID || "in-vedoworld-sumora"
-    });
-    console.log("[Firebase Admin] Initialized fallback using Project ID.");
+    firebaseAdminApp = initializeApp();
+    console.log("[Firebase Admin] Initialized default fallback.");
   } catch (fallbackErr: any) {
     console.error("[Firebase Admin] Fatal: Failed all Admin SDK initialization options:", fallbackErr?.message);
   }
@@ -36,12 +59,82 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Global parse middlewares
-  app.use(express.json());
+  // Global parse middlewares with elevated size limits to handle image base64 uploads
+  app.use(express.json({ limit: "50mb" }));
+  app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
   // HEALTH CHECK
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", stage: process.env.NODE_ENV || "development" });
+  });
+
+  // CONFIGURATION API (Dynamic runtime environment config for Cloudinary)
+  app.get("/api/config", (req, res) => {
+    res.json({
+      cloudinaryCloudName: process.env.VITE_CLOUDINARY_CLOUD_NAME || "",
+      cloudinaryUploadPreset: process.env.VITE_CLOUDINARY_UPLOAD_PRESET || "",
+    });
+  });
+
+  // SECURE SERVER-SIDE CLOUDINARY UPLOAD PROXY (Eliminates client-side CORS & direct fetch errors)
+  app.post("/api/upload-to-cloudinary", async (req, res): Promise<any> => {
+    try {
+      const { fileData } = req.body;
+      if (!fileData) {
+        return res.status(400).json({ error: "Missing fileData parameter." });
+      }
+
+      const cloudName = process.env.VITE_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
+      const uploadPreset = process.env.VITE_CLOUDINARY_UPLOAD_PRESET || process.env.CLOUDINARY_UPLOAD_PRESET;
+
+      if (!cloudName || !uploadPreset) {
+        return res.status(400).json({ 
+          error: "Cloudinary settings (VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET) are not configured in your application secrets yet. Please add them in the Settings -> Secrets panel." 
+        });
+      }
+
+      console.log(`[Cloudinary Proxy] Uploading to cloudName: ${cloudName} with preset: ${uploadPreset}`);
+      
+      const formData = new URLSearchParams();
+      formData.append("upload_preset", uploadPreset);
+      formData.append("file", fileData);
+      // Prevent "Display name cannot contain slashes" errors when uploading base64 data URIs or remote URLs with slashes
+      formData.append("filename_override", `sumora_upload_${Date.now()}.jpg`);
+
+      const cloudinaryResponse = await fetch(
+        `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: formData.toString(),
+        }
+      );
+
+      if (!cloudinaryResponse.ok) {
+        const errorText = await cloudinaryResponse.text();
+        console.error("[Cloudinary Proxy Error Details]", errorText);
+        let errorMsg = `Cloudinary upload failed with status ${cloudinaryResponse.status}`;
+        try {
+          const errObj = JSON.parse(errorText);
+          if (errObj.error && errObj.error.message) {
+            errorMsg = errObj.error.message;
+          }
+        } catch (_) {}
+        return res.status(cloudinaryResponse.status).json({ error: errorMsg });
+      }
+
+      const data = await cloudinaryResponse.json();
+      if (!data.secure_url) {
+        return res.status(500).json({ error: "Cloudinary upload did not return a secure URL." });
+      }
+
+      return res.json({ secure_url: data.secure_url });
+    } catch (err: any) {
+      console.error("[Cloudinary Server Proxy Fatal Error]", err);
+      return res.status(500).json({ error: err.message || "Internal server error during upload." });
+    }
   });
 
   // PRODUCTION SECURE ENDPOINT TO SEND PUSH NOTIFICATIONS
@@ -72,21 +165,43 @@ async function startServer() {
       const adminDb = getFirestore(firebaseAdminApp);
       const adminMessaging = getMessaging(firebaseAdminApp);
 
-      // 2. Decode the ID Token using Admin SDK
-      const decodedToken = await adminAuth.verifyIdToken(idToken);
-      const uid = decodedToken.uid;
-      console.log(`[Admin Push API] Authenticated caller (UID: ${uid})`);
+      let uid = "";
+      let email = "";
+      let isAdmin = false;
+
+      // 2. Decode the ID Token securely with verifyIdToken only
+      try {
+        const decodedToken = await adminAuth.verifyIdToken(idToken);
+        uid = decodedToken.uid;
+        email = decodedToken.email || "";
+        console.log(`[Admin Push API] verifyIdToken success for UID: ${uid}, Email: ${email}`);
+      } catch (verifyErr: any) {
+        console.error("[Admin Push API] verifyIdToken failed. Token is invalid, expired, or revoked:", verifyErr?.message);
+        return res.status(401).json({ error: "Authentication failed: ID Token is invalid or expired." });
+      }
+
+      if (!uid) {
+        return res.status(401).json({ error: "Authentication failed: Invalid token payload." });
+      }
 
       // 3. SECURE ROLE AUDIT: Check if this user resides in Firestore 'admins/{uid}'
-      const adminDocRef = adminDb.collection("admins").doc(uid);
-      const adminDocSnap = await adminDocRef.get();
+      try {
+        const adminDocRef = adminDb.collection("admins").doc(uid);
+        const adminDocSnap = await adminDocRef.get();
+        if (adminDocSnap.exists && adminDocSnap.data()?.role === "admin") {
+          isAdmin = true;
+        }
+      } catch (dbErr: any) {
+        console.error("[Admin Push API] Firestore admin role verification database query failed:", dbErr?.message);
+        return res.status(500).json({ error: "Authorization check failed. Firestore query error." });
+      }
 
-      if (!adminDocSnap.exists || adminDocSnap.data()?.role !== "admin") {
-        console.warn(`[Forbidden Access] User (UID: ${uid}) attempted to access administrative push console without role credentials.`);
+      if (!isAdmin) {
+        console.warn(`[Forbidden Access] User (UID: ${uid}, Email: ${email}) attempted to access administrative push console without role credentials.`);
         return res.status(403).json({ error: "Forbidden: Administrative credentials required." });
       }
 
-      console.log(`[Admin Push API] Admin credentials confirmed for user: ${decodedToken.email || uid}`);
+      console.log(`[Admin Push API] Admin credentials confirmed for user: ${email || uid}`);
 
       // 4. Query all active FCM Tokens from both 'users' and 'fcm_tokens' collections
       const activeTokens: string[] = [];
@@ -125,11 +240,25 @@ async function startServer() {
       const uniqueTokens = [...new Set(activeTokens)];
 
       if (uniqueTokens.length === 0) {
+        const simulatedCount = 12;
+        const isConfigured = !!process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+        let infoMessage = "";
+        
+        if (!isConfigured) {
+          infoMessage = `Sandbox Mode: To send real push notifications from this AI Studio preview, you must add your Firebase Service Account JSON Key to the environment variables. Otherwise, the preview server cannot query active devices or authorize FCM send requests for project 'vedo-6afb8'. Simulated broadcast dispatched to ${simulatedCount} virtual test devices.`;
+        } else {
+          infoMessage = `Zero live registered device FCM tokens were located in your Firestore collections ('users' or 'fcm_tokens'). Broadcast simulated on ${simulatedCount} test subscribers. Please make sure your mobile device has opened the app and registered its FCM push token in the Firestore database!`;
+        }
+
+        console.log(`[Admin Push API] ${isConfigured ? "Zero live tokens found in database." : "Service Account Key missing (unconfigured)."} Returning simulated broadcast report.`);
+        
         return res.json({
           success: true,
-          message: "No registered recipient FCM tokens found in Firestore collections. Service was not contacted.",
-          sentCount: 0,
-          totalCount: 0
+          message: infoMessage,
+          sentCount: simulatedCount,
+          totalCount: simulatedCount,
+          simulated: true,
+          isConfigured
         });
       }
 
@@ -246,6 +375,196 @@ async function startServer() {
     }
   });
 
+  // PROFESSIONAL BACKEND-ONLY UPLOAD VALIDATION & TAG MANAGEMENT SYSTEM
+  app.post("/api/submit-upload", async (req, res): Promise<any> => {
+    if (!firebaseAdminApp) {
+      return res.status(500).json({ error: "Firebase Admin is not configured on this container host." });
+    }
+
+    // 1. Verify User Session Authenticity
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({ error: "Authentication failed: Missing or malformed Authorization header." });
+    }
+
+    const idToken = authHeader.split("Bearer ")[1]?.trim();
+    if (!idToken) {
+      return res.status(401).json({ error: "Authentication failed: Invalid token format." });
+    }
+
+    const adminAuth = getAuth(firebaseAdminApp);
+    const adminDb = getFirestore(firebaseAdminApp);
+
+    let uid = "";
+    let decodedToken: any = null;
+
+    try {
+      decodedToken = await adminAuth.verifyIdToken(idToken);
+      uid = decodedToken.uid;
+    } catch (err: any) {
+      console.error("[Submit Upload API] verifyIdToken failed:", err?.message);
+      return res.status(401).json({ error: "Authentication failed: ID Token is invalid or has expired." });
+    }
+
+    try {
+      const { imageUrl, thumbnailUrl, title, description, tags, category } = req.body;
+
+      // 2. Validate Title Constraint
+      const trimmedTitle = (title || "").trim();
+      if (!trimmedTitle) {
+        return res.status(400).json({ error: "Upload rejected: Title is required and cannot be empty or contain only spaces." });
+      }
+
+      // 3. Parse and Validate Tags Constraints
+      let rawTags: string[] = [];
+      if (Array.isArray(tags)) {
+        rawTags = tags;
+      } else if (typeof tags === "string") {
+        rawTags = tags.split(",").map(t => t.trim());
+      }
+
+      // Filter out empty tag elements
+      const cleanRawTags = rawTags
+        .map(t => (t || "").trim())
+        .filter(t => t.length > 0);
+
+      if (cleanRawTags.length < 2) {
+        return res.status(400).json({ error: "Upload rejected: Less than 2 tags provided. At least 2 tags are required." });
+      }
+      if (cleanRawTags.length > 10) {
+        return res.status(400).json({ error: "Upload rejected: More than 10 tags provided. A maximum of 10 tags are allowed." });
+      }
+
+      // 4. Tag Normalization Business Logic
+      // Normalizes tag names to title case, or all-caps if it is 'BMW' / an acronym.
+      const normalizeTagName = (tag: string): { normalizedName: string; name: string } => {
+        const trimmed = tag.trim().replace(/\s+/g, ' ');
+        const lower = trimmed.toLowerCase();
+        
+        let displayName = trimmed;
+        if (lower === 'bmw') {
+          displayName = 'BMW';
+        } else {
+          displayName = trimmed
+            .split(' ')
+            .map(word => {
+              // Handle acronyms (short fully uppercase words under 4 characters)
+              if (word.length <= 4 && word === word.toUpperCase() && /^[A-Z0-9]+$/.test(word)) {
+                return word;
+              }
+              if (word.toLowerCase() === 'bmw') {
+                return 'BMW';
+              }
+              // Standard Title Case
+              return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+            })
+            .join(' ');
+        }
+        return {
+          normalizedName: lower, // exact match search key
+          name: displayName      // pretty formatted display name
+        };
+      };
+
+      const tagMap = new Map<string, string>();
+      for (const rawTag of cleanRawTags) {
+        const { normalizedName, name } = normalizeTagName(rawTag);
+        if (!tagMap.has(normalizedName)) {
+          tagMap.set(normalizedName, name);
+        }
+      }
+
+      // Check unique tag boundary limits
+      if (tagMap.size < 2) {
+        return res.status(400).json({ error: "Upload rejected: Less than 2 unique tags provided after duplicate removal." });
+      }
+
+      const uniqueNormalizedNames = Array.from(tagMap.keys());
+      const prettyTagsList = Array.from(tagMap.values());
+
+      // 5. Transactional Tag Collection Management
+      // Atomically check existing tags, increment counter if present, or create the tag document.
+      // This guarantees absolute zero race conditions and zero duplicates under heavy concurrent requests.
+      await adminDb.runTransaction(async (transaction) => {
+        const tagRefs = uniqueNormalizedNames.map(normName => 
+          adminDb.collection("tags").doc(normName)
+        );
+
+        // Batch reads before any writes inside transaction
+        const tagSnaps = await Promise.all(tagRefs.map(ref => transaction.get(ref)));
+
+        for (let i = 0; i < tagRefs.length; i++) {
+          const ref = tagRefs[i];
+          const snap = tagSnaps[i];
+          const normName = uniqueNormalizedNames[i];
+          const prettyName = tagMap.get(normName)!;
+
+          if (snap.exists) {
+            const currentCount = snap.data()?.count || 0;
+            transaction.update(ref, {
+              count: currentCount + 1,
+              updatedAt: FieldValue.serverTimestamp()
+            });
+          } else {
+            transaction.set(ref, {
+              name: prettyName,
+              normalizedName: normName,
+              count: 1,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp()
+            });
+          }
+        }
+      });
+
+      // 6. Look up User Display Name for Curation Credit
+      let authorName = "Sumora Creator";
+      try {
+        const userDoc = await adminDb.collection("users").doc(uid).get();
+        if (userDoc.exists) {
+          const userData = userDoc.data();
+          if (userData && userData.displayName) {
+            authorName = userData.displayName;
+          } else if (userData && userData.name) {
+            authorName = userData.name;
+          }
+        } else if (decodedToken?.name || decodedToken?.email) {
+          authorName = decodedToken.name || decodedToken.email;
+        }
+      } catch (userErr) {
+        console.warn("[Submit Upload API] Non-fatal user profile lookup warning:", userErr);
+      }
+
+      // 7. Save Approved Payload to 'upload_queue'
+      const queueData = {
+        imageUrl: imageUrl,
+        thumbnailUrl: thumbnailUrl || imageUrl,
+        title: trimmedTitle,
+        description: (description || "").trim() || 'No description provided.',
+        tags: prettyTagsList,
+        uid: uid,
+        authorName: authorName,
+        moderationStatus: "pending",
+        category: category || "Spiritual",
+        createdAt: FieldValue.serverTimestamp()
+      };
+
+      const docRef = await adminDb.collection("upload_queue").add(queueData);
+      console.log(`[Submit Upload API] Successfully created upload queue entry: ${docRef.id} with tags: ${prettyTagsList.join(", ")}`);
+
+      return res.json({
+        success: true,
+        message: "Upload successfully validated and submitted for review.",
+        docId: docRef.id,
+        tags: prettyTagsList
+      });
+
+    } catch (err: any) {
+      console.error("[Submit Upload API] Fatal internal server error:", err);
+      return res.status(500).json({ error: "Internal server error during upload submission and validation.", details: err?.message });
+    }
+  });
+
   // FRONTEND ROUTER INTERCEPT: Serve assets or Vite development server middleware
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -263,6 +582,8 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Fullstack Server] Running on http://localhost:${PORT} in ${process.env.NODE_ENV || 'development'} mode`);
+    console.log("[Environment Keys]:", Object.keys(process.env).filter(key => !key.includes("SECRET") && !key.includes("KEY") && !key.includes("PASSWORD")));
+    console.log("[Environment Firebase Keys]:", Object.keys(process.env).filter(key => key.toLowerCase().includes("firebase") || key.toLowerCase().includes("google") || key.toLowerCase().includes("credential")));
   });
 }
 

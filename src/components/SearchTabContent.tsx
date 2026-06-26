@@ -5,6 +5,7 @@ import { Pin } from '../types';
 import PinCard from './PinCard';
 import StableMasonryGrid from './StableMasonryGrid';
 import { db, isRealFirebase } from '../firebase';
+import { getCloudinaryThumbnailUrl } from '../utils/cloudinary';
 import { collection, query, getDocs, where, limit, orderBy } from 'firebase/firestore';
 
 interface SearchTabContentProps {
@@ -65,6 +66,11 @@ export default function SearchTabContent({
     return () => clearTimeout(timer);
   }, [inputValue]);
 
+  // Reset visibleCount to default when search query or filter changes to avoid heavy rendering
+  useEffect(() => {
+    setVisibleCount(8);
+  }, [debouncedQuery, selectedFilter]);
+
   // 3. Firestore prefix search & cached query system
   useEffect(() => {
     const executeSearch = async () => {
@@ -85,6 +91,21 @@ export default function SearchTabContent({
         return;
       }
 
+      const fetchWithTimeout = async <T,>(promise: Promise<T>, timeoutMs = 10000): Promise<T> => {
+        let timeoutId: any;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+        });
+        try {
+          const result = await Promise.race([promise, timeoutPromise]);
+          clearTimeout(timeoutId);
+          return result;
+        } catch (err) {
+          clearTimeout(timeoutId);
+          throw err;
+        }
+      };
+
       if (isRealFirebase && db) {
         try {
           console.log('[Feed] Loading Next Page - Firestore Search Query');
@@ -94,16 +115,18 @@ export default function SearchTabContent({
             collection(db, 'posts'),
             limit(40)
           );
-          const snap = await getDocs(q);
+          const snap = await fetchWithTimeout(getDocs(q), 10000);
           console.log('[Firestore] Query Success');
 
           const fetched = snap.docs.map(docSnap => {
             const data = docSnap.data();
+            const imageUrl = data.imageUrl || '';
             return {
               id: docSnap.id,
               title: data.title || '',
               description: data.caption || data.description || '',
-              imageUrl: data.imageUrl || '',
+              imageUrl,
+              thumbnailUrl: data.thumbnailUrl || getCloudinaryThumbnailUrl(imageUrl),
               category: data.category || 'All',
               tags: data.tags || [],
               likesCount: data.likesCount || 0,

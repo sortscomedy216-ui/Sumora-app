@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, Heart, Send, Check, Bookmark, MoreHorizontal, Edit2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Heart, Send, Check, Bookmark, MoreHorizontal, Edit2, Trash2, X, Download } from 'lucide-react';
+import { Share } from '@capacitor/share';
 import { Pin, Comment } from '../types';
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
@@ -105,6 +106,12 @@ export default function PinDetailModal({
 
   const [isZooming, setIsZooming] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+
+  const [originalLoaded, setOriginalLoaded] = useState(false);
+
+  useEffect(() => {
+    setOriginalLoaded(false);
+  }, [pin.imageUrl]);
 
   // Gesture tracking refs to bypass react state updates on 60fps loops
   const scaleRef = useRef<number>(1);
@@ -397,27 +404,68 @@ export default function PinDetailModal({
 
   const handleShareLink = async () => {
     const shareUrl = getShareUrl();
-    const shareText = `✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`;
+    const shareTitle = pin.title;
 
-    console.log("[Native Share Trigger] Attempting native sharing with message:", shareText);
+    console.log("[Native Share Trigger] Attempting sharing...");
 
+    // 1. Try Capacitor native Share (Android / iOS)
+    try {
+      const canShareResult = await Share.canShare();
+      if (canShareResult.value) {
+        await Share.share({
+          title: shareTitle,
+          text: `✨ Discover on Sumora\n\n📌 ${pin.title}`,
+          url: shareUrl,
+          dialogTitle: 'Share Pin',
+        });
+        console.log("[Capacitor Share] Shared successfully via native panel");
+        return;
+      }
+    } catch (e) {
+      console.log("[Capacitor Share Unavailable/Failed] Trying web fallback:", e);
+    }
+
+    // 2. Try Standard Web Share API
     if (navigator.share) {
       try {
         await navigator.share({
-          title: pin.title,
+          title: shareTitle,
           text: `✨ Discover on Sumora\n\n📌 ${pin.title}`,
           url: shareUrl
         });
-        console.log("[Native Share success] shared via native device api");
+        console.log("[Web Share API] Shared successfully via browser");
+        return;
       } catch (err: any) {
         if (err.name !== 'AbortError') {
-          console.warn("[Native Share Failed] falling back to dialog sheet:", err);
-          setShowShareSheet(true);
+          console.warn("[Web Share API Failed] falling back to dialog sheet:", err);
+        } else {
+          // User cancelled
+          return;
         }
       }
-    } else {
-      console.log("[Native Share Unavailable] showing custom share sheet");
-      setShowShareSheet(true);
+    }
+
+    // 3. Fallback to custom sheet
+    console.log("[Share Fallback] showing custom share sheet");
+    setShowShareSheet(true);
+  };
+
+  const handleDownloadImage = async () => {
+    try {
+      const response = await fetch(pin.imageUrl);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      const cleanTitle = pin.title.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+      link.download = `${cleanTitle || 'sumora_pin'}.jpg`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      console.error("Download failed:", err);
+      window.open(pin.imageUrl, '_blank');
     }
   };
 
@@ -480,10 +528,10 @@ export default function PinDetailModal({
           {/* Uncropped main photo with high fps hardware accelerated pinch-zoom and bounds control */}
           <img
             ref={imgRef}
-            src={pin.imageUrl}
+            src={originalLoaded ? pin.imageUrl : (pin.thumbnailUrl || pin.imageUrl)}
             alt={pin.title}
             referrerPolicy="no-referrer"
-            className="w-full h-auto block select-none will-change-transform duration-75"
+            className={`w-full h-auto block select-none will-change-transform duration-75 ${!originalLoaded ? 'blur-[6px]' : ''}`}
             onContextMenu={(e) => e.preventDefault()}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
@@ -495,6 +543,16 @@ export default function PinDetailModal({
               transformOrigin: 'center center',
             }}
           />
+          {/* Hidden preloader for original high-res image to load in background */}
+          {!originalLoaded && (
+            <img
+              src={pin.imageUrl}
+              referrerPolicy="no-referrer"
+              onLoad={() => setOriginalLoaded(true)}
+              style={{ display: 'none' }}
+              alt=""
+            />
+          )}
         </div>
 
         {/* 2. SLICK MINIMAL ACTION ROW: Like, Share, and Saved buttons */}
@@ -521,17 +579,6 @@ export default function PinDetailModal({
             >
               <Send className="w-[18px] h-[18px] stroke-[2px]" />
             </button>
-            
-            {/* Advanced Admin toggles (kept for administration convenience) */}
-            {currentUser?.isAdmin && (
-              <button
-                onClick={() => setShowMoreMenu(true)}
-                className="w-11 h-11 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-805 text-zinc-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
-                title="Management Console"
-              >
-                <MoreHorizontal className="w-5 h-5" />
-              </button>
-            )}
           </div>
 
           {/* Pinterest-like Red Save Button */}
@@ -610,7 +657,7 @@ export default function PinDetailModal({
               >
                 <div className="relative rounded-2xl overflow-hidden select-none">
                   <CachedImage
-                    src={rp.imageUrl}
+                    src={rp.thumbnailUrl || rp.imageUrl}
                     alt={rp.title}
                     id={rp.id}
                     aspectRatioClassName={rp.aspectRatio || 'aspect-[3/4]'}
@@ -706,10 +753,10 @@ export default function PinDetailModal({
 
               <div>
                 <img
-                  src={pin.imageUrl}
+                  src={pin.thumbnailUrl || pin.imageUrl}
                   alt={pin.title}
                   referrerPolicy="no-referrer"
-                  className="w-20 h-20 object-cover rounded-2xl mx-auto border border-zinc-800 shadow-lg mb-2 pointer-events-none"
+                  className="w-20 h-20 object-cover rounded-2xl mx-auto border border-zinc-880 shadow-lg mb-2 pointer-events-none"
                 />
                 <h4 className="text-xs font-mono text-zinc-500 uppercase tracking-widest">Pin Shortcuts</h4>
               </div>
@@ -787,7 +834,7 @@ export default function PinDetailModal({
                 {/* Active Pin Card with blue check indicator */}
                 <div className="relative w-36 h-56 flex-shrink-0 rounded-2xl overflow-hidden border-2 border-white/10 shadow-lg select-none">
                   <img
-                    src={pin.imageUrl}
+                    src={pin.thumbnailUrl || pin.imageUrl}
                     alt={pin.title}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover pointer-events-none"
@@ -802,7 +849,7 @@ export default function PinDetailModal({
                 {relatedPins.slice(0, 3).map((rp) => (
                   <div key={rp.id} className="relative w-36 h-56 flex-shrink-0 rounded-2xl overflow-hidden border border-white/5 opacity-40 hover:opacity-80 transition-opacity select-none">
                     <img
-                      src={rp.imageUrl}
+                      src={rp.thumbnailUrl || rp.imageUrl}
                       alt={rp.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover pointer-events-none"

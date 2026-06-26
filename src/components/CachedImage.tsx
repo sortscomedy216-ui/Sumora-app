@@ -19,10 +19,11 @@ const PREMIUM_PLACEHOLDER_COLORS = [
   'bg-neutral-200/75 border border-neutral-300/30 text-neutral-500',
 ];
 
-const getPlaceholderClass = (id: string) => {
+const getPlaceholderClass = (id: string | undefined | null) => {
+  const safeId = id || 'fallback-pin-id';
   let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = id.charCodeAt(i) + ((hash << 5) - hash);
+  for (let i = 0; i < safeId.length; i++) {
+    hash = safeId.charCodeAt(i) + ((hash << 5) - hash);
   }
   const index = Math.abs(hash) % PREMIUM_PLACEHOLDER_COLORS.length;
   return PREMIUM_PLACEHOLDER_COLORS[index];
@@ -66,6 +67,12 @@ export default function CachedImage({
   // 2. Fetch and Cache image when it comes into view
   useEffect(() => {
     if (!isInView || !src) return;
+
+    if (src.startsWith('data:') || src.startsWith('blob:')) {
+      setLoadedSrc(src);
+      setIsLoaded(true);
+      return;
+    }
 
     let active = true;
     let localUrl: string | null = null;

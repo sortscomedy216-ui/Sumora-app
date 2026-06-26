@@ -19,6 +19,7 @@ export interface Pin {
   title: string;
   description: string;
   imageUrl: string;
+  thumbnailUrl?: string;
   author: {
     name: string;
     avatar: string;
