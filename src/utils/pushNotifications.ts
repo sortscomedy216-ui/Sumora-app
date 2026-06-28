@@ -79,6 +79,9 @@ export async function requestPushPermissionAndRegister() {
   }
 
   try {
+    console.log('[PushNotifications] Request: Ensuring device listeners are active...');
+    await setupPushListeners();
+
     console.log('[PushNotifications] Request: Commencing prompt evaluation...');
     let permStatus;
     try {
@@ -229,12 +232,14 @@ export async function saveFcmTokenToFirestoreDirectly(tokenValue: string, uid: s
       return;
     }
 
+    const sanitizedUid = (uid && typeof uid === 'string' && uid.trim() !== "") ? uid.trim() : null;
+
     try {
       // Ensure the document does not duplicate by setting the document ID directly to the FCM Token!
       const tokenDocRef = doc(db, 'fcm_tokens', tokenValue);
       await setDoc(tokenDocRef, {
         token: tokenValue,
-        uid: uid || null,
+        uid: sanitizedUid,
         platform: "android",
         app: "sumora",
         createdAt: serverTimestamp()
@@ -242,7 +247,21 @@ export async function saveFcmTokenToFirestoreDirectly(tokenValue: string, uid: s
 
       console.log("[PushNotifications] Exact Firestore setDoc result: SUCCESS");
       console.log("TOKEN_SAVE_SUCCESS");
-      console.log(`[PushNotifications] Successfully persisted FCM token in fcm_tokens/${tokenValue} (UID: ${uid})`);
+      console.log(`[PushNotifications] Successfully persisted FCM token in fcm_tokens/${tokenValue} (UID: ${sanitizedUid})`);
+
+      // Write FCM token directly inside users/{uid} collection as requested
+      if (sanitizedUid) {
+        try {
+          const userDocRef = doc(db, 'users', sanitizedUid);
+          await setDoc(userDocRef, {
+            fcmToken: tokenValue,
+            fcmTokenUpdatedAt: serverTimestamp()
+          }, { merge: true });
+          console.log(`[PushNotifications] Successfully synced FCM token into users/${sanitizedUid} directly`);
+        } catch (userDocErr: any) {
+          console.error(`[PushNotifications] Failed to mirror FCM token to user document: ${userDocErr?.message}`);
+        }
+      }
     } catch (firestoreErr: any) {
       console.error(`[PushNotifications] Exact Firestore error message: "${firestoreErr?.message || firestoreErr}"`);
       console.error("CRASH_POINT inside saveFcmTokenToFirestoreDirectly setDoc:", firestoreErr);
@@ -294,7 +313,7 @@ export async function syncFcmTokenWithUser(uid: string) {
  */
 function getStoredLoggedId(): string | null {
   try {
-    const sessionStr = localStorage.getItem('sumora_user_session');
+    const sessionStr = localStorage.getItem('sumora_user');
     if (sessionStr) {
       const parsed = JSON.parse(sessionStr);
       return parsed?.uid || null;

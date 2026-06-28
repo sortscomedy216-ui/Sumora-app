@@ -90,6 +90,21 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
             timestamp: new Date()
           });
           console.log("[FIREBASE AUDIT] Step 5: Session link document created successfully in Firestore. Success state true.");
+          
+          // Save local user session so the user is also logged in locally on this web browser device!
+          try {
+            const localUser = {
+              uid: user.uid,
+              displayName: user.displayName || 'Sumora Explorer',
+              email: user.email || '',
+              photoURL: user.photoURL || '',
+              isAdmin: isAdminValue
+            };
+            localStorage.setItem('sumora_user', JSON.stringify(localUser));
+          } catch (storageErr) {
+            console.warn("[MobileAuthGate] Failed to persist local user session:", storageErr);
+          }
+
           setSuccess(true);
           setLoading(false);
         } catch (err: any) {
@@ -155,9 +170,13 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
     <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white text-center font-sans select-none selection:bg-zinc-900">
       
       {success ? (
-        // When success happens: show App Logo and underneath white button "BACK TO APP"
-        <div className="flex flex-col items-center gap-6 animate-fade-in w-full max-w-xs">
+        // When success happens: show App Logo and underneath white button "BACK TO APP" or "CONTINUE TO WEB APP"
+        <div className="flex flex-col items-center gap-4 animate-fade-in w-full max-w-xs">
           <SumoraLogo className="w-28 h-28 transform hover:scale-105 duration-300 animate-pulse" />
+          <p className="text-zinc-400 text-xs font-sans mt-2 mb-4 leading-relaxed">
+            Authentication successful! You can now close this browser or continue using the web app.
+          </p>
+
           <button
             type="button"
             onClick={async () => {
@@ -171,7 +190,18 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
             }}
             className="w-full py-3.5 px-6 bg-white hover:bg-zinc-100 text-black font-black text-xs tracking-wider uppercase rounded-2xl cursor-pointer transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-xl shadow-black/10 font-sans"
           >
-            <span>BACK TO APP</span>
+            <span>BACK TO APP (MOBILE)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              // Reset the URL params to load standard workspace with this user
+              window.location.href = window.location.origin + window.location.pathname;
+            }}
+            className="w-full py-3.5 px-6 bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-800 font-bold text-xs tracking-wider uppercase rounded-2xl cursor-pointer transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-xl font-sans"
+          >
+            <span>CONTINUE TO WEB APP</span>
           </button>
         </div>
       ) : loading ? (

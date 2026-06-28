@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { Pin, User } from './types';
 import { INITIAL_PINS, CATEGORIES } from './data';
 import Splash from './components/Splash';
@@ -261,23 +262,18 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Run Push Notifications initialization on App start and handle Web Notification permission
+  // Run Push Notifications initialization on App start
   useEffect(() => {
     setupPushNotificationsAtStartup();
-
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      if (Notification.permission === 'default') {
-        Notification.requestPermission().then((perm) => {
-          console.log("[Web Notification] Permission requested:", perm);
-        }).catch(err => {
-          console.warn("[Web Notification] Permission request warning:", err);
-        });
-      }
-    }
   }, []);
 
-  // Set up live Firestore listener for the 'notifications' collection to achieve real-time Web alerts
+  // Set up live Firestore listener for the 'notifications' collection to achieve real-time Web alerts (strictly on Android native)
   useEffect(() => {
+    if (!Capacitor.isNativePlatform()) {
+      console.log("[Notification Listener] Web platform. Skipping live Firestore notifications listener as per user request.");
+      return;
+    }
+
     if (!isRealFirebase || !db) {
       console.log("[Notification Listener] Offline or Simulated mode. Real-time Firebase listeners disabled.");
       return;
@@ -302,32 +298,7 @@ export default function App() {
           if (createdAt && createdAt.getTime() > appLoadTime.getTime() - 5000) {
             console.log("[Notification Listener] Live alert fetched!", data);
 
-            // 1. Fire Web Notification if authorized
-            if (typeof window !== 'undefined' && 'Notification' in window) {
-              if (Notification.permission === 'granted') {
-                try {
-                  const nativeNotif = new Notification(data.title, {
-                    body: data.message,
-                    icon: data.imageUrl || '/logo.svg',
-                    tag: change.doc.id
-                  });
-                  nativeNotif.onclick = () => {
-                    window.focus();
-                    if (data.postId) {
-                      console.log("[Web Notification] Clicked! Directing to post ID:", data.postId);
-                      const event = new CustomEvent('open-post-from-push', { 
-                        detail: { postId: data.postId } 
-                      });
-                      window.dispatchEvent(event);
-                    }
-                  };
-                } catch (notifErr) {
-                  console.warn("[Web Notification] Failed to trigger native Notification constructor:", notifErr);
-                }
-              }
-            }
-
-            // 2. Dispatch custom event to trigger beautiful in-app toast
+            // Dispatch custom event to trigger beautiful in-app toast (no native browser prompts/popups)
             const toastEvent = new CustomEvent('show-in-app-notification', {
               detail: {
                 title: data.title,
@@ -1167,6 +1138,8 @@ export default function App() {
         }
 
         if (firebaseUser) {
+          const cachedToken = localStorage.getItem('sumora_fcm_token') || null;
+
           if (db) {
             try {
               // Sync/Create User ref in Firestore users/{uid}
@@ -1181,11 +1154,20 @@ export default function App() {
                   email: firebaseUser.email || '',
                   photoURL: firebaseUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
                   createdAt: serverTimestamp(),
-                  hasSetCustomUsername: false // Flag to know if they set customized username!
+                  hasSetCustomUsername: false, // Flag to know if they set customized username!
+                  fcmToken: cachedToken,
+                  fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null
                 });
                 console.log("User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
               } else {
                 console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
+                if (cachedToken) {
+                  await setDoc(userRef, {
+                    fcmToken: cachedToken,
+                    fcmTokenUpdatedAt: serverTimestamp()
+                  }, { merge: true });
+                  console.log("User FCM Token synced into existing users/{uid} document directly during login.");
+                }
               }
 
               // Set up dynamic real-time admin sync
@@ -1205,10 +1187,12 @@ export default function App() {
 
                 setCurrentUser(prev => {
                   if (prev && prev.uid === firebaseUser.uid) {
-                    return {
+                    const updated = {
                       ...prev,
                       isAdmin: isAdminValue
                     };
+                    localStorage.setItem('sumora_user', JSON.stringify(updated));
+                    return updated;
                   }
                   return prev;
                 });
@@ -1229,9 +1213,15 @@ export default function App() {
             isAdmin: false // will be updated immediately if the onSnapshot callback fires
           };
           setCurrentUser(userObj);
+          localStorage.setItem('sumora_user', JSON.stringify(userObj));
           
-          // Securely sync the user's existing FCM Token to their Firestore document upon login
-          syncFcmTokenWithUser(firebaseUser.uid);
+          if (Capacitor.isNativePlatform()) {
+            console.log("[PushNotifications] Google login detected on native Android. Generating FCM token now...");
+            requestPushPermissionAndRegister();
+          } else {
+            // Securely sync the user's existing FCM Token to their Firestore document upon login
+            syncFcmTokenWithUser(firebaseUser.uid);
+          }
         } else {
           // Keep persistent custom session if on mobile APK since native Firebase Auth does not exist locally
           if (!isMobileApk) {
@@ -2033,7 +2023,6 @@ export default function App() {
 
   const handleSplashComplete = async () => {
     setShowSplash(false);
-    requestPushPermissionAndRegister();
   };
 
   if (isMobileAuth && sessionId) {

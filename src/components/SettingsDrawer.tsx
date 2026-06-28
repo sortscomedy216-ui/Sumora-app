@@ -642,7 +642,8 @@ type SettingSection =
   | 'about_web'
   | 'terms'
   | 'privacy_policy'
-  | 'privacy_api_config';
+  | 'privacy_api_config'
+  | 'privacy_firebase_config';
 
 export default function SettingsDrawer({ 
   isOpen, 
@@ -669,6 +670,50 @@ export default function SettingsDrawer({
     }
   });
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+
+  // Custom Firebase config state variables
+  const [fbApiKey, setFbApiKey] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).apiKey || '' : '';
+    } catch { return ''; }
+  });
+  const [fbProjectId, setFbProjectId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).projectId || '' : '';
+    } catch { return ''; }
+  });
+  const [fbAuthDomain, setFbAuthDomain] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).authDomain || '' : '';
+    } catch { return ''; }
+  });
+  const [fbStorageBucket, setFbStorageBucket] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).storageBucket || '' : '';
+    } catch { return ''; }
+  });
+  const [fbMessagingSenderId, setFbMessagingSenderId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).messagingSenderId || '' : '';
+    } catch { return ''; }
+  });
+  const [fbAppId, setFbAppId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).appId || '' : '';
+    } catch { return ''; }
+  });
+  const [fbMeasurementId, setFbMeasurementId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sumora_firebase_config');
+      return saved ? JSON.parse(saved).measurementId || '' : '';
+    } catch { return ''; }
+  });
   
   const navHistory = propNavHistory || localNavHistory;
   const setNavHistory = propSetNavHistory || setLocalNavHistory;
@@ -744,6 +789,7 @@ export default function SettingsDrawer({
       case 'terms': return 'Terms of Service';
       case 'privacy_policy': return 'Privacy Policy';
       case 'privacy_api_config': return 'Server API Config';
+      case 'privacy_firebase_config': return 'Firebase Configuration';
       default: return 'Your account';
     }
   };
@@ -900,6 +946,17 @@ export default function SettingsDrawer({
             </button>
 
             <button 
+              onClick={() => pushSection('privacy_firebase_config')}
+              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
+            >
+              <div className="flex flex-col">
+                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Firebase Project Config</span>
+                <span className="text-[11px] text-zinc-400">Configure your Firestore and Google Auth keys</span>
+              </div>
+              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
+            </button>
+
+            <button 
               onClick={() => pushSection('privacy_delete')}
               className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group animate-fadeIn"
             >
@@ -975,6 +1032,160 @@ export default function SettingsDrawer({
                   try {
                     localStorage.removeItem('sumora_custom_api_url');
                     setSaveSuccessMsg("API URL reset to default!");
+                  } catch {}
+                }}
+                className="py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-[0.98] border border-zinc-800 transition-all text-zinc-300 text-xs font-medium cursor-pointer border-0 outline-none"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        );
+
+      case 'privacy_firebase_config':
+        return (
+          <div className="px-5 py-4 space-y-4 animate-fadeIn overflow-y-auto max-h-[80vh]">
+            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-1.5 text-xs text-zinc-400 leading-relaxed">
+              <p className="font-semibold text-zinc-300">⚙️ Custom Firebase Configuration</p>
+              <p>
+                Enter your Firebase Web App configuration credentials to authenticate Google Login and load feed items securely on your own domain or APK.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">API Key</label>
+                <input
+                  type="text"
+                  value={fbApiKey}
+                  onChange={(e) => { setFbApiKey(e.target.value); setSaveSuccessMsg(null); }}
+                  placeholder="AIzaSy..."
+                  className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Project ID</label>
+                  <input
+                    type="text"
+                    value={fbProjectId}
+                    onChange={(e) => { setFbProjectId(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="my-firebase-project"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Auth Domain</label>
+                  <input
+                    type="text"
+                    value={fbAuthDomain}
+                    onChange={(e) => { setFbAuthDomain(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="project.firebaseapp.com"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Storage Bucket</label>
+                  <input
+                    type="text"
+                    value={fbStorageBucket}
+                    onChange={(e) => { setFbStorageBucket(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="project.appspot.com"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Messaging Sender ID</label>
+                  <input
+                    type="text"
+                    value={fbMessagingSenderId}
+                    onChange={(e) => { setFbMessagingSenderId(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="123456789"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">App ID</label>
+                  <input
+                    type="text"
+                    value={fbAppId}
+                    onChange={(e) => { setFbAppId(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="1:1234:web:abcd"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Measurement ID (Opt)</label>
+                  <input
+                    type="text"
+                    value={fbMeasurementId}
+                    onChange={(e) => { setFbMeasurementId(e.target.value); setSaveSuccessMsg(null); }}
+                    placeholder="G-XXXXXX"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {saveSuccessMsg && (
+              <div className="bg-emerald-950/30 border border-emerald-900 text-emerald-400 text-xs p-2.5 rounded-lg text-center animate-fadeIn">
+                {saveSuccessMsg}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2">
+              <button
+                onClick={() => {
+                  try {
+                    if (fbApiKey.trim() && fbProjectId.trim()) {
+                      const newConfig = {
+                        apiKey: fbApiKey.trim(),
+                        projectId: fbProjectId.trim(),
+                        authDomain: fbAuthDomain.trim(),
+                        storageBucket: fbStorageBucket.trim(),
+                        messagingSenderId: fbMessagingSenderId.trim(),
+                        appId: fbAppId.trim(),
+                        measurementId: fbMeasurementId.trim()
+                      };
+                      localStorage.setItem('sumora_firebase_config', JSON.stringify(newConfig));
+                      setSaveSuccessMsg("Firebase Configuration successfully saved! Please reload the app to apply changes.");
+                      setTimeout(() => {
+                        window.location.reload();
+                      }, 1500);
+                    } else {
+                      alert("API Key and Project ID are required!");
+                    }
+                  } catch (err: any) {
+                    alert("Failed to save: " + err.message);
+                  }
+                }}
+                className="flex-1 py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
+              >
+                Save Config
+              </button>
+
+              <button
+                onClick={() => {
+                  setFbApiKey('');
+                  setFbProjectId('');
+                  setFbAuthDomain('');
+                  setFbStorageBucket('');
+                  setFbMessagingSenderId('');
+                  setFbAppId('');
+                  setFbMeasurementId('');
+                  try {
+                    localStorage.removeItem('sumora_firebase_config');
+                    setSaveSuccessMsg("Firebase Configuration reset to default! Reloading...");
+                    setTimeout(() => {
+                      window.location.reload();
+                    }, 1500);
                   } catch {}
                 }}
                 className="py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-[0.98] border border-zinc-800 transition-all text-zinc-300 text-xs font-medium cursor-pointer border-0 outline-none"

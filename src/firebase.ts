@@ -64,6 +64,12 @@ function maskSecret(val: string): string {
 }
 
 function getActiveConfig(): any {
+  const saved = getSavedCustomConfig();
+  if (saved) {
+    console.log('Firebase: Using custom configuration loaded from localStorage.');
+    return saved;
+  }
+
   const apiKeyEnv = import.meta.env.VITE_FIREBASE_API_KEY;
   const projectIdEnv = import.meta.env.VITE_FIREBASE_PROJECT_ID;
 
@@ -84,12 +90,6 @@ function getActiveConfig(): any {
       appId: cleanValue(import.meta.env.VITE_FIREBASE_APP_ID),
       measurementId: cleanValue(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID)
     };
-  }
-
-  const saved = getSavedCustomConfig();
-  if (saved) {
-    console.log('Firebase: Using custom configuration loaded from localStorage.');
-    return saved;
   }
 
   console.log('Firebase: Falling back to config file.');
