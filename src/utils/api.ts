@@ -10,11 +10,9 @@ export function getApiUrl(path: string): string {
     return `${baseUrl}${path.startsWith('/') ? path : '/' + path}`;
   }
 
-  // Check if we are running in a WebView/APK (Capacitor) or locally on mobile
-  const isAndroidOrLocal = 
+  // Check if we are running in a WebView/APK (Capacitor) specifically
+  const isCapacitorNative = 
     (window as any).Capacitor || 
-    window.location.origin.includes('localhost') || 
-    window.location.origin.includes('127.0.0.1') || 
     window.location.origin.includes('capacitor://');
 
   // If we are running on a custom domain (e.g. hora.vedoworld.in) and NOT on the Cloud Run preview domain,
@@ -25,7 +23,7 @@ export function getApiUrl(path: string): string {
     window.location.hostname !== 'localhost' && 
     window.location.hostname !== '127.0.0.1';
 
-  if (isAndroidOrLocal || isCustomDomain) {
+  if (isCapacitorNative || isCustomDomain) {
     // Fallback to the current deployed public pre-production/shared server's URL in AI Studio to bypass private preview authentication
     const serverUrl = "https://ais-pre-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app".replace(/\/$/, '');
     return `${serverUrl}${path.startsWith('/') ? path : '/' + path}`;

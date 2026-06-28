@@ -682,11 +682,11 @@ export default function App() {
     if (!isRealFirebase || !db) {
       // Load custom created pins (backup local representation)
       const localCustom = localStorage.getItem('sumora_custom_created_pins');
-      let loadedPins = [...INITIAL_PINS];
+      let loadedPins: Pin[] = [];
       if (localCustom) {
         try {
           const parsedCustom = JSON.parse(localCustom);
-          loadedPins = [...parsedCustom, ...loadedPins];
+          loadedPins = [...parsedCustom];
         } catch (e) {
           console.error(e);
         }
@@ -757,7 +757,7 @@ export default function App() {
       setLastVisibleDoc(lastDoc);
       setHasMore(querySnapshot.docs.length === 20);
 
-      const combined = [...fbPins, ...INITIAL_PINS];
+      const combined = [...fbPins];
       
       // Filter out deleted pins!
       const filtered = combined.filter(p => !currentDeletedIds.includes(p.id));
@@ -781,11 +781,11 @@ export default function App() {
       console.error('[Firestore] Query Failed, falling back to local representation:', err);
       // Load custom created pins (backup local representation) when offline
       const localCustom = localStorage.getItem('sumora_custom_created_pins');
-      let loadedPins = [...INITIAL_PINS];
+      let loadedPins: Pin[] = [];
       if (localCustom) {
         try {
           const parsedCustom = JSON.parse(localCustom);
-          loadedPins = [...parsedCustom, ...loadedPins];
+          loadedPins = [...parsedCustom];
         } catch (e) {
           console.error(e);
         }
@@ -1822,27 +1822,11 @@ export default function App() {
     if (!cleaned) return [];
     const candidates = new Set<string>();
 
-    allCategories.forEach(cat => {
-      if (cat.toLowerCase().includes(cleaned)) {
-        candidates.add(cat);
-      }
-    });
-
     pins.forEach(pin => {
+      // Extract active tags present in the actual pins of the app
       pin.tags?.forEach(tag => {
         if (tag.toLowerCase().includes(cleaned)) {
-          candidates.add(tag);
-        }
-      });
-    });
-
-    pins.forEach(pin => {
-      const words = pin.title.toLowerCase().split(/\s+/);
-      words.forEach(w => {
-        if (w.length > 2 && w.includes(cleaned)) {
-          if (!["the", "and", "under", "with", "from", "for", "that", "this"].includes(w)) {
-            candidates.add(w);
-          }
+          candidates.add(tag.toLowerCase().trim());
         }
       });
     });
@@ -1912,10 +1896,9 @@ export default function App() {
     });
   });
 
-  // Combine sessionUploadedPins at the absolute top of the feed, filtering duplicates
-  const finalPinsFeed = [...sessionUploadedFiltered, ...filteredPins].filter((p, index, self) => 
-    index === self.findIndex((t) => t.id === p.id)
-  );
+  // Since user requested photos should never be visible in the home feed until approved by an admin,
+  // we do not show optimistic unapproved uploads here. They are visible in Profile Tab -> Uploads as "pending".
+  const finalPinsFeed = filteredPins;
 
   // Calculate my created pins for profile tab
   const myCreatedPins = pins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));

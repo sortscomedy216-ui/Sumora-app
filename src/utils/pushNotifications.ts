@@ -21,6 +21,9 @@ export async function setupPushNotificationsAtStartup() {
     console.log('[PushNotifications] Startup: Binding device listeners...');
     await setupPushListeners();
 
+    // 1.5 Configure Channel and Presentation Options
+    await configureChannelAndPresentation();
+
     // 2. Query permissions quietly without prompting
     try {
       const permStatus = await PushNotifications.checkPermissions();
@@ -40,6 +43,28 @@ export async function setupPushNotificationsAtStartup() {
 
   } catch (globalErr: any) {
     console.error("CRASH_POINT in setupPushNotificationsAtStartup global:", globalErr?.message || globalErr);
+  }
+}
+
+/**
+ * Configures high-importance channel and foreground presentation options for the device.
+ */
+export async function configureChannelAndPresentation() {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    // Create a high-importance default channel for Android (required for visual heads-up notification banners since Android 8.0)
+    await PushNotifications.createChannel({
+      id: 'fcm_default_channel',
+      name: 'Default Notifications',
+      description: 'Receive general announcements and updates',
+      importance: 5, // High importance (shows heads-up notification banners and plays sound)
+      visibility: 1, // Public visibility
+      sound: 'default',
+      vibration: true,
+    });
+    console.log('[PushNotifications] Created high-importance channel: fcm_default_channel');
+  } catch (err: any) {
+    console.warn('[PushNotifications] Warning: Failed to create Android notification channel:', err?.message || err);
   }
 }
 
@@ -78,6 +103,10 @@ export async function requestPushPermissionAndRegister() {
     if (permStatus.receive === 'granted') {
       console.log("PERMISSION_GRANTED");
       console.log("REGISTER_CALLED");
+
+      // Configure Channel and Presentation Options
+      await configureChannelAndPresentation();
+
       console.log("[PushNotifications] Executing PushNotifications.register() in request flow...");
       try {
         await PushNotifications.register();

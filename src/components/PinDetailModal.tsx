@@ -531,7 +531,7 @@ export default function PinDetailModal({
             src={originalLoaded ? pin.imageUrl : (pin.thumbnailUrl || pin.imageUrl)}
             alt={pin.title}
             referrerPolicy="no-referrer"
-            className={`w-full h-auto block select-none will-change-transform duration-75 ${!originalLoaded ? 'blur-[6px]' : ''}`}
+            className="w-full h-auto block select-none will-change-transform"
             onContextMenu={(e) => e.preventDefault()}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}

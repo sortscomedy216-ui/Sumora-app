@@ -52,6 +52,34 @@ export default function SearchTabContent({
   // Maximum items visible in first render, followed by scrolling
   const [visibleCount, setVisibleCount] = useState(8);
 
+  // Dynamically extract actual tags from active pins in the app (excluding dummy ones)
+  const activePopularTags = React.useMemo(() => {
+    return Array.from(
+      new Set(
+        pins
+          .filter(p => p && p.id && !p.id.startsWith('pin-'))
+          .flatMap(pin => pin.tags || [])
+          .map(t => t.toLowerCase().trim())
+          .filter(t => t.length > 0)
+      )
+    ).slice(0, 15);
+  }, [pins]);
+
+  // Dynamically group pins by category to create real trending/active category cards from real photos only!
+  const activeTrendingHubs = React.useMemo(() => {
+    const categoryMap: Record<string, Pin> = {};
+    pins.forEach(pin => {
+      if (pin && pin.id && !pin.id.startsWith('pin-') && pin.category && pin.category !== 'All' && !categoryMap[pin.category]) {
+        categoryMap[pin.category] = pin;
+      }
+    });
+    return Object.entries(categoryMap).map(([catName, pin]) => ({
+      title: `${catName} Wallpapers`,
+      query: catName,
+      bg: pin.imageUrl
+    })).slice(0, 4);
+  }, [pins]);
+
   // 1. Storage history has been disabled as per user request.
   const saveRecentSearch = (term: string) => {};
   const clearRecentSearches = () => {};
@@ -338,53 +366,61 @@ export default function SearchTabContent({
             transition={{ duration: 0.25 }}
             className="space-y-6"
           >
-            {/* Trending Curated Categories list */}
-            <div className="space-y-3">
-              <h3 className="text-[10.5px] font-bold text-zinc-400 font-mono tracking-widest uppercase flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-emerald-500" /> Dynamic Trending Hubs
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                {TRENDING_SEARCHES.map(card => (
-                  <div
-                    key={card.title}
-                    onClick={() => setInputValue(card.query)}
-                    className="relative h-28 rounded-2xl overflow-hidden cursor-pointer group bg-zinc-900 border border-zinc-800/60 hover:border-zinc-700 transition-all"
-                  >
-                    <img
-                      src={card.bg}
-                      alt={card.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover opacity-35 group-hover:opacity-60 group-hover:scale-105 transition-all duration-500"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent p-3.5 flex flex-col justify-end">
-                      <span className="text-[9px] text-red-500 font-semibold font-mono tracking-wider">TRENDING</span>
-                      <h4 className="font-bold text-xs text-zinc-100 leading-tight mt-0.5 group-hover:text-white">
-                        {card.title}
-                      </h4>
+            {/* Trending Curated Categories list (renders only if we have active categories/hubs) */}
+            {activeTrendingHubs.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-[10.5px] font-bold text-zinc-400 font-mono tracking-widest uppercase flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-emerald-500" /> Dynamic Trending Hubs
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                  {activeTrendingHubs.map(card => (
+                    <div
+                      key={card.title}
+                      onClick={() => setInputValue(card.query)}
+                      className="relative h-28 rounded-2xl overflow-hidden cursor-pointer group bg-zinc-900 border border-zinc-800/60 hover:border-zinc-700 transition-all"
+                    >
+                      <img
+                        src={card.bg}
+                        alt={card.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-35 group-hover:opacity-60 group-hover:scale-105 transition-all duration-500"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent p-3.5 flex flex-col justify-end">
+                        <span className="text-[9px] text-red-500 font-semibold font-mono tracking-wider">TRENDING</span>
+                        <h4 className="font-bold text-xs text-zinc-100 leading-tight mt-0.5 group-hover:text-white">
+                          {card.title}
+                        </h4>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Popular tags selection pills */}
-            <div className="space-y-3">
-              <h4 className="text-[10px] font-bold text-zinc-400 font-mono tracking-widest uppercase flex items-center gap-1.5">
-                <Tag className="w-3.5 h-3.5 text-indigo-400" /> Popular Tags
-              </h4>
-              <div className="flex flex-wrap gap-2">
-                {POPULAR_TAGS.map(tag => (
-                  <button
-                    key={tag}
-                    onClick={() => setInputValue(tag)}
-                    className="px-4 py-2 hover:scale-105 border border-zinc-850 bg-zinc-90 w-auto hover:bg-zinc-850 hover:border-zinc-700 text-zinc-350 hover:text-zinc-100 rounded-full text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5"
-                  >
-                    <span>#</span>
-                    <span>{tag}</span>
-                  </button>
-                ))}
+            {activePopularTags.length > 0 ? (
+              <div className="space-y-3">
+                <h4 className="text-[10px] font-bold text-zinc-400 font-mono tracking-widest uppercase flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-indigo-400" /> Popular Tags
+                </h4>
+                <div className="flex flex-wrap gap-2">
+                  {activePopularTags.map(tag => (
+                    <button
+                      key={tag}
+                      onClick={() => setInputValue(tag)}
+                      className="px-4 py-2 hover:scale-105 border border-zinc-850 bg-zinc-90 w-auto hover:bg-zinc-850 hover:border-zinc-700 text-zinc-350 hover:text-zinc-100 rounded-full text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5"
+                    >
+                      <span>#</span>
+                      <span>{tag}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="py-8 text-center text-xs text-zinc-600 font-mono">
+                No active tags available. Create posts to populate trending tags suggestions!
+              </div>
+            )}
           </motion.div>
         ) : (
           <motion.div

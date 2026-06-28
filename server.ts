@@ -312,6 +312,7 @@ async function startServer() {
               notification: {
                 sound: "default",
                 icon: "ic_launcher",
+                channelId: "fcm_default_channel",
                 imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
                 clickAction: "FCM_PLUGIN_ACTIVITY"
               }
