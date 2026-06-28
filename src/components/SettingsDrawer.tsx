@@ -641,7 +641,8 @@ type SettingSection =
   | 'about_dev'
   | 'about_web'
   | 'terms'
-  | 'privacy_policy';
+  | 'privacy_policy'
+  | 'privacy_api_config';
 
 export default function SettingsDrawer({ 
   isOpen, 
@@ -659,6 +660,15 @@ export default function SettingsDrawer({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
+  
+  const [customApiUrl, setCustomApiUrl] = useState(() => {
+    try {
+      return localStorage.getItem('sumora_custom_api_url') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   
   const navHistory = propNavHistory || localNavHistory;
   const setNavHistory = propSetNavHistory || setLocalNavHistory;
@@ -733,6 +743,7 @@ export default function SettingsDrawer({
       case 'about_web': return 'Website';
       case 'terms': return 'Terms of Service';
       case 'privacy_policy': return 'Privacy Policy';
+      case 'privacy_api_config': return 'Server API Config';
       default: return 'Your account';
     }
   };
@@ -878,12 +889,99 @@ export default function SettingsDrawer({
         return (
           <div className="space-y-0.5 animate-fadeIn">
             <button 
-              onClick={() => pushSection('privacy_delete')}
+              onClick={() => pushSection('privacy_api_config')}
               className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
+            >
+              <div className="flex flex-col">
+                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Backend Server URL</span>
+                <span className="text-[11px] text-zinc-400">Custom backend domain configuration</span>
+              </div>
+              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
+            </button>
+
+            <button 
+              onClick={() => pushSection('privacy_delete')}
+              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group animate-fadeIn"
             >
               <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Delete Account</span>
               <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
             </button>
+          </div>
+        );
+
+      case 'privacy_api_config':
+        return (
+          <div className="px-5 py-4 space-y-5 animate-fadeIn">
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-zinc-300 block select-none">
+                Server API URL (HTTPS)
+              </label>
+              <input
+                type="url"
+                value={customApiUrl}
+                onChange={(e) => {
+                  setCustomApiUrl(e.target.value);
+                  setSaveSuccessMsg(null);
+                }}
+                placeholder="https://your-app.onrender.com"
+                className="w-full px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-red-500 font-mono"
+              />
+            </div>
+
+            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-2 text-xs text-zinc-400 leading-relaxed">
+              <p className="font-semibold text-zinc-300">💡 Important Notes:</p>
+              <p>
+                • <strong>Web App:</strong> No configuration needed! Web app deployed on Render will automatically use its own relative host.
+              </p>
+              <p>
+                • <strong>Android APK:</strong> Set this to your public Render URL (starting with <code>https://</code>) to allow image uploads and push notifications from the APK to your backend.
+              </p>
+            </div>
+
+            {saveSuccessMsg && (
+              <div className="bg-emerald-950/30 border border-emerald-900 text-emerald-400 text-xs p-2.5 rounded-lg text-center animate-fadeIn">
+                {saveSuccessMsg}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2">
+              <button
+                onClick={() => {
+                  try {
+                    const trimmed = customApiUrl.trim();
+                    if (trimmed) {
+                      if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+                        alert("URL must start with http:// or https://");
+                        return;
+                      }
+                      localStorage.setItem('sumora_custom_api_url', trimmed);
+                      setSaveSuccessMsg("API URL successfully saved!");
+                    } else {
+                      localStorage.removeItem('sumora_custom_api_url');
+                      setSaveSuccessMsg("API URL reset to default!");
+                    }
+                  } catch (err: any) {
+                    alert("Failed to save: " + err.message);
+                  }
+                }}
+                className="flex-1 py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
+              >
+                Save Config
+              </button>
+
+              <button
+                onClick={() => {
+                  setCustomApiUrl('');
+                  try {
+                    localStorage.removeItem('sumora_custom_api_url');
+                    setSaveSuccessMsg("API URL reset to default!");
+                  } catch {}
+                }}
+                className="py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-[0.98] border border-zinc-800 transition-all text-zinc-300 text-xs font-medium cursor-pointer border-0 outline-none"
+              >
+                Reset
+              </button>
+            </div>
           </div>
         );
 

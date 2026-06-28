@@ -4,7 +4,18 @@
  * On mobile/Capacitor/localhost app builds, this dynamically points to the deployed Cloud Run server URL.
  */
 export function getApiUrl(path: string): string {
-  // If a custom API URL is explicitly configured, ALWAYS respect it first (for both web and mobile/APK)
+  // 1. Check if there is a custom API URL stored in localStorage
+  try {
+    const customUrl = localStorage.getItem('sumora_custom_api_url');
+    if (customUrl) {
+      const baseUrl = customUrl.replace(/\/$/, '');
+      return `${baseUrl}${path.startsWith('/') ? path : '/' + path}`;
+    }
+  } catch (err) {
+    console.error("[getApiUrl] localStorage access failed:", err);
+  }
+
+  // 2. If a custom API URL is explicitly configured via environment, respect it first
   if (import.meta.env.VITE_API_URL) {
     const baseUrl = import.meta.env.VITE_API_URL.replace(/\/$/, '');
     return `${baseUrl}${path.startsWith('/') ? path : '/' + path}`;
@@ -15,20 +26,14 @@ export function getApiUrl(path: string): string {
     (window as any).Capacitor || 
     window.location.origin.includes('capacitor://');
 
-  // If we are running on a custom domain (e.g. hora.vedoworld.in) and NOT on the Cloud Run preview domain,
-  // we must route API requests to the Cloud Run backend server since custom hostings only serve static client files.
-  const isCustomDomain = 
-    !window.location.hostname.endsWith('.run.app') && 
-    !window.location.hostname.endsWith('.webcontainer.io') && 
-    window.location.hostname !== 'localhost' && 
-    window.location.hostname !== '127.0.0.1';
-
-  if (isCapacitorNative || isCustomDomain) {
-    // Fallback to the current deployed public pre-production/shared server's URL in AI Studio to bypass private preview authentication
+  // 3. If running in Capacitor (Android APK), we must use an absolute server URL.
+  if (isCapacitorNative) {
+    // Fallback to the current deployed public pre-production/shared server's URL in AI Studio
     const serverUrl = "https://ais-pre-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app".replace(/\/$/, '');
     return `${serverUrl}${path.startsWith('/') ? path : '/' + path}`;
   }
 
-  // Otherwise, use relative path (works natively in web preview)
+  // 4. In all web browser environments (including Render, local development, and AI Studio preview),
+  // always use relative routing. This avoids CORS, works out of the box, and ensures flawless production deployments!
   return path;
 }

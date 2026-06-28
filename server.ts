@@ -223,6 +223,20 @@ async function startServer() {
 
       console.log(`[Admin Push API] Admin credentials confirmed for user: ${email || uid}`);
 
+      // 3.5 Persist notification to Firestore 'notifications' collection for live syncing (Web + Foreground APK)
+      try {
+        await adminDb.collection("notifications").add({
+          title: String(title).trim(),
+          message: String(message).trim(),
+          imageUrl: imageUrl ? String(imageUrl).trim() : null,
+          postId: postId ? String(postId).trim() : null,
+          createdAt: FieldValue.serverTimestamp()
+        });
+        console.log(`[Admin Push API] Successfully persisted notification document in 'notifications' for live syncing.`);
+      } catch (saveErr: any) {
+        console.warn(`[Admin Push API] Non-fatal notification document write warning:`, saveErr?.message);
+      }
+
       // 4. Query all active FCM Tokens from both 'users' and 'fcm_tokens' collections
       const activeTokens: string[] = [];
 
