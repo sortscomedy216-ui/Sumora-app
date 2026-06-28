@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import express from "express";
+import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
@@ -10,9 +11,25 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
 
-// Resolve directories for ES modules
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Uncaught exceptions & unhandled rejections handler to prevent silent crashes and print detailed error logs
+process.on("uncaughtException", (err) => {
+  console.error("[Server Error] Uncaught Exception caught:", err?.stack || err);
+});
+
+process.on("unhandledRejection", (reason, promise) => {
+  console.error("[Server Error] Unhandled Promise Rejection at:", promise, "reason:", reason);
+});
+
+// Robust cross-platform and format-agnostic resolution of file and directory paths (prevents TDZ errors and works in both CJS & ESM)
+const resolvedFilename = typeof __filename !== "undefined"
+  ? __filename
+  : (typeof import.meta !== "undefined" && (import.meta as any).url
+      ? fileURLToPath((import.meta as any).url)
+      : path.resolve(process.cwd(), "server.ts"));
+
+const resolvedDirname = typeof __dirname !== "undefined"
+  ? __dirname
+  : path.dirname(resolvedFilename);
 
 // Initialize Firebase Admin SDK using modern modular patterns
 let firebaseAdminApp: App | null = null;
@@ -57,7 +74,10 @@ try {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+
+  // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
+  app.use(cors());
 
   // Global parse middlewares with elevated size limits to handle image base64 uploads
   app.use(express.json({ limit: "50mb" }));

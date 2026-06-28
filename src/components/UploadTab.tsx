@@ -107,19 +107,29 @@ export default function UploadTab({
 
     setSelectedFile(file);
     setCompressedBase64(''); 
-    const objectUrl = URL.createObjectURL(file);
-    setPreviewUrl(objectUrl);
-    setStep(2);
 
-    // Compress in background eagerly
-    try {
-      const compressed = await compressImageToDataUrl(file, 1200, 0.8);
-      if (compressed) {
-        setCompressedBase64(compressed);
+    // Convert to Base64 instantly for rendering to bypass any native WebView/blob: policy restrictions
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      if (typeof reader.result === 'string') {
+        const base64Str = reader.result;
+        setPreviewUrl(base64Str);
+
+        // Compress in background eagerly using the safe base64 string
+        try {
+          const compressed = await compressImageToDataUrl(base64Str, 1200, 0.8);
+          if (compressed) {
+            setCompressedBase64(compressed);
+            setPreviewUrl(compressed); // Update with optimized compressed base64
+          }
+        } catch (err) {
+          console.error("[Eager Compression] failed:", err);
+        }
       }
-    } catch (err) {
-      console.error("[Eager Compression] failed:", err);
-    }
+    };
+    reader.readAsDataURL(file);
+
+    setStep(2);
   };
 
   const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -146,9 +156,22 @@ export default function UploadTab({
   };
 
   // Compression helper
-  const compressImageToDataUrl = (file: File | Blob, maxDimension = 1200, quality = 0.8): Promise<string> => {
+  const compressImageToDataUrl = (fileOrBase64: File | Blob | string, maxDimension = 1200, quality = 0.8): Promise<string> => {
     return new Promise((resolve) => {
-      const tempUrl = URL.createObjectURL(file);
+      let src = '';
+      let isBlob = false;
+      if (typeof fileOrBase64 === 'string') {
+        src = fileOrBase64;
+      } else {
+        try {
+          src = URL.createObjectURL(fileOrBase64);
+          isBlob = true;
+        } catch {
+          resolve('');
+          return;
+        }
+      }
+
       const img = new Image();
       img.onload = () => {
         try {
@@ -171,25 +194,25 @@ export default function UploadTab({
 
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            URL.revokeObjectURL(tempUrl);
+            if (isBlob) URL.revokeObjectURL(src);
             resolve('');
             return;
           }
 
           ctx.drawImage(img, 0, 0, width, height);
           const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-          URL.revokeObjectURL(tempUrl);
+          if (isBlob) URL.revokeObjectURL(src);
           resolve(compressedDataUrl);
         } catch {
-          URL.revokeObjectURL(tempUrl);
+          if (isBlob) URL.revokeObjectURL(src);
           resolve('');
         }
       };
       img.onerror = () => {
-        URL.revokeObjectURL(tempUrl);
+        if (isBlob) URL.revokeObjectURL(src);
         resolve('');
       };
-      img.src = tempUrl;
+      img.src = src;
     });
   };
 
@@ -278,22 +301,24 @@ export default function UploadTab({
                 id="native-gallery-uploader"
               />
 
-              <div className="w-20 h-20 bg-zinc-900 border border-zinc-800 rounded-3xl flex items-center justify-center text-zinc-400 mx-auto mb-6 shadow-inner cursor-pointer" onClick={triggerBrowse}>
+              <label
+                htmlFor="native-gallery-uploader"
+                className="w-20 h-20 bg-zinc-900 border border-zinc-800 rounded-3xl flex items-center justify-center text-zinc-400 mx-auto mb-6 shadow-inner cursor-pointer hover:border-zinc-700 transition-all flex items-center justify-center"
+              >
                 <Upload className="w-8 h-8 text-zinc-400 animate-pulse" />
-              </div>
+              </label>
 
               <h3 className="text-xl font-extrabold text-white">Select Image</h3>
               <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
                 Tap the button below to browse your native device gallery. Only image formats are supported. No videos allowed.
               </p>
               
-              <button
-                type="button"
-                onClick={triggerBrowse}
-                className="mt-6 px-8 py-3.5 rounded-full bg-white hover:bg-zinc-200 text-black font-black text-xs sm:text-sm transition-all active:scale-95 shadow-md cursor-pointer"
+              <label
+                htmlFor="native-gallery-uploader"
+                className="inline-block mt-6 px-8 py-3.5 rounded-full bg-white hover:bg-zinc-200 text-black font-black text-xs sm:text-sm transition-all active:scale-95 shadow-md cursor-pointer select-none"
               >
                 Choose Photo
-              </button>
+              </label>
             </div>
           ) : (
             /* STEP 2: DETAILS FORM */
