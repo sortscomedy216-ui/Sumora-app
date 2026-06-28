@@ -3,7 +3,9 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send } from 'lucide-react';
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
-import { signInWithPopup, signOut, updateProfile } from 'firebase/auth';
+import { signInWithPopup, signOut, updateProfile, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
+
 import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
@@ -460,96 +462,73 @@ export default function ProfileTab({
       return 'https://sumora.vedoworld.in';
     };
 
-    if (isMobileApk && isRealFirebase && db) {
-      console.log('[FIREBASE AUDIT] Step A: Mobile APK context verified. Starting synchronization session.');
+    if (isMobileApk) {
+      if (!isRealFirebase || !auth) {
+        setLoginError('Firebase is currently unconfigured or unavailable.');
+        return;
+      }
       setAuthLoading(true);
+      setIsCheckingUser(true);
       try {
-        const sessionId = "sumora_auth_" + Math.random().toString(36).substring(2, 10) + Date.now().toString().substring(10);
-        console.log('[FIREBASE AUDIT] Step B: Session ID generated:', sessionId);
-        
-        // 1. Subscribe to the authentication state poll doc
-        const pollRef = doc(db, 'auth_polls', sessionId);
-        console.log('[FIREBASE AUDIT] Step C: Launching Firestore snapshot listener on path: auth_polls/' + sessionId);
-        const unsubscribePoll = onSnapshot(pollRef, async (snapshot) => {
-          console.log('[FIREBASE AUDIT] Step F: Received database stream update for sessionId:', sessionId, "Exists?", snapshot.exists());
-          if (snapshot.exists()) {
-            const data = snapshot.data();
-            if (data && data.uid) {
-              console.log('[FIREBASE AUDIT] Step G: Valid synchronization user info loaded. Processing login for:', data.email);
-              
-              // Enter checking user state while closing the browser and applying login state
-              setIsCheckingUser(true);
-              setAuthLoading(false);
+        // Sign out first to avoid cached session issues
+        try {
+          await signOut(auth);
+        } catch (e) {
+          console.warn('[Native Google Sign-In] SignOut warning:', e);
+        }
 
-              const userObj: User = {
-                uid: data.uid,
-                displayName: data.displayName,
-                email: data.email,
-                photoURL: data.photoURL,
-                isAdmin: data.isAdmin || false
-              };
-              
-              // Persist login state inside localstorage for session persistence
-              localStorage.setItem('sumora_user', JSON.stringify(userObj));
-              
-              onLogin(userObj);
-              console.log('[FIREBASE AUDIT] Step H: session synchronized successfully! Closing system browser...');
-              
-              // Close native browser window dynamically
-              try {
-                const { Browser } = await import('@capacitor/browser');
-                await Browser.close();
-              } catch (browserErr) {
-                console.warn("Could not natively close Browser:", browserErr);
-              }
-              
-              try {
-                console.log('[FIREBASE AUDIT] Step I: Cleaning up temporary auth_polls coordinator document.');
-                await deleteDoc(pollRef);
-              } catch (delErr) {
-                console.error('[FIREBASE AUDIT] Safe warning: Cleanup of poll token finished with code:', delErr);
-              }
-              
-              unsubscribePoll();
-              
-              // Trigger highly visible "LOGIN successful" popup toast
-              setSuccessToast("LOGIN successful");
-              setTimeout(() => {
-                setSuccessToast(null);
-              }, 5000);
-              
-              setIsCheckingUser(false);
-            }
-          }
-        }, (error) => {
-          console.error('[FIREBASE AUDIT] Step C Fail: Firestore polling snap subscriber broke with error:', error);
-          let readableReason = `Mobile synchronization feed error: ${error.message}`;
-          if (error.code === 'permission-denied') {
-            readableReason = `Database read permission denied (code: ${error.code}). Make sure the Firestore security rules permit public public reads/writes to 'auth_polls' collection and have been deployed.`;
-          }
-          setLoginError(readableReason);
-          setAuthLoading(false);
+        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+        console.log('[Native Google Sign-In] Initiating native account picker with Client ID:', googleClientId);
+        
+        // Initialize Google Sign-In with client ID
+        await GoogleSignIn.initialize({
+          clientId: googleClientId,
         });
 
-        // 2. Open standard system browser on the web page auth portal
-        const targetHost = getWebUrl();
-        const targetUrl = `${targetHost}/?isMobileAuth=true&sessionId=${sessionId}`;
-        console.log('[FIREBASE AUDIT] Step D: Resolved system browser companion target URL:', targetUrl);
+        // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
+        const result = await GoogleSignIn.signIn();
         
-        const { Browser } = await import('@capacitor/browser');
-        console.log('[FIREBASE AUDIT] Step E: Triggering system browser window to auth portal...');
-        await Browser.open({ url: targetUrl });
+        const idToken = result.idToken;
+        if (!idToken) {
+          throw new Error('Google Sign-In succeeded but no ID Token was received. Please ensure VITE_GOOGLE_CLIENT_ID is set correctly.');
+        }
         
-        // Add automatic 3-minute failsafe timeouts
-        setTimeout(() => {
-          unsubscribePoll();
-          setAuthLoading(false);
-        }, 180000);
+        console.log('[Native Google Sign-In] Successfully received Google ID Token. Authenticating with Firebase...');
+        const credential = GoogleAuthProvider.credential(idToken);
+        const firebaseResult = await signInWithCredential(auth, credential);
         
-      } catch (mobileErr: any) {
-        console.error('[FIREBASE AUDIT] Step B/D Fail: Mobile authentication startup exception:', mobileErr);
-        setLoginError('Could not launch mobile browser authentication. Please try again.');
+        if (firebaseResult.user) {
+          const userObj: User = {
+            uid: firebaseResult.user.uid,
+            displayName: firebaseResult.user.displayName,
+            email: firebaseResult.user.email,
+            photoURL: firebaseResult.user.photoURL
+          };
+          onLogin(userObj);
+          console.log('[Native Google Sign-In] Firebase authentication successful:', firebaseResult.user.email);
+          
+          setSuccessToast("LOGIN successful");
+          setTimeout(() => {
+            setSuccessToast(null);
+          }, 5000);
+        }
+      } catch (err: any) {
+        console.error('[Native Google Sign-In] Native authentication exception:', err);
+        const errMsg = err?.message || String(err);
+        if (
+          errMsg.includes('cancelled') || 
+          errMsg.includes('cancel') || 
+          errMsg.includes('closed') ||
+          err?.code === 'auth/popup-closed-by-user' ||
+          err?.code === 'auth/cancelled-popup-request'
+        ) {
+          setLoginError(null);
+        } else {
+          setLoginError(err?.message || 'Google Sign-In failed on native. Please verify configuration.');
+        }
+      } finally {
         setAuthLoading(false);
+        setIsCheckingUser(false);
       }
       return;
     }

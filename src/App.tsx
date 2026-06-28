@@ -22,7 +22,9 @@ import SettingsDrawer, {
   renderLightSupport 
 } from './components/SettingsDrawer';
 import { auth, isRealFirebase, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
-import { onAuthStateChanged, signOut, deleteUser, signInWithPopup } from 'firebase/auth';
+import { onAuthStateChanged, signOut, deleteUser, signInWithPopup, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
+
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
 import MobileAuthGate from './components/MobileAuthGate';
@@ -2796,6 +2798,61 @@ export default function App() {
                   try {
                     setLoginLoading(true);
                     setLoginError(null);
+
+                    const isMobileApk = window.location.origin.includes('capacitor://') || 
+                                        (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+
+                    if (isMobileApk) {
+                      try {
+                        // Sign out first to avoid cached session issues
+                        try {
+                          await signOut(auth);
+                        } catch (e) {
+                          console.warn('[Native Google Sign-In] BottomSheet SignOut warning:', e);
+                        }
+
+                        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+                        console.log('[Native Google Sign-In] BottomSheet initiating native account picker with Client ID:', googleClientId);
+                        
+                        // Initialize Google Sign-In with client ID
+                        await GoogleSignIn.initialize({
+                          clientId: googleClientId,
+                        });
+
+                        // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
+                        const nativeResult = await GoogleSignIn.signIn();
+                        
+                        const idToken = nativeResult.idToken;
+                        if (!idToken) {
+                          throw new Error('Google Sign-In succeeded but no ID Token was received. Please ensure VITE_GOOGLE_CLIENT_ID is set correctly.');
+                        }
+                        
+                        console.log('[Native Google Sign-In] BottomSheet received Google ID Token. Authenticating with Firebase...');
+                        const credential = GoogleAuthProvider.credential(idToken);
+                        const firebaseResult = await signInWithCredential(auth, credential);
+                        
+                        if (firebaseResult.user) {
+                          setShowLoginBottomSheet(false);
+                        }
+                      } catch (err: any) {
+                        console.error('[Native Google Sign-In] BottomSheet native authentication exception:', err);
+                        const errMsg = err?.message || String(err);
+                        if (
+                          errMsg.includes('cancelled') || 
+                          errMsg.includes('cancel') || 
+                          errMsg.includes('closed') ||
+                          err?.code === 'auth/popup-closed-by-user' ||
+                          err?.code === 'auth/cancelled-popup-request'
+                        ) {
+                          setLoginError(null);
+                        } else {
+                          setLoginError(err?.message || 'Google Sign-In failed on native. Please verify configuration.');
+                        }
+                      } finally {
+                        setLoginLoading(false);
+                      }
+                      return;
+                    }
                     
                     // Set parameters
                     googleProvider.setCustomParameters({
