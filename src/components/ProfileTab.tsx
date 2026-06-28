@@ -484,15 +484,43 @@ export default function ProfileTab({
           throw new Error('Google Web Client ID is missing. Please set VITE_GOOGLE_CLIENT_ID in your environment/build settings.');
         }
 
-        // Initialize Google Sign-In with both clientId and serverClientId (as some environments/versions require)
-        await GoogleSignIn.initialize({
-          clientId: googleClientId,
-          // @ts-ignore
-          serverClientId: googleClientId,
+        let isPluginInitialized = false;
+        let initErrorObj: any = null;
+
+        console.log('[AUDIT] Calling GoogleSignIn.initialize() in ProfileTab...');
+        try {
+          await GoogleSignIn.initialize({
+            clientId: googleClientId,
+            // @ts-ignore
+            serverClientId: googleClientId,
+          });
+          isPluginInitialized = true;
+          console.log('[AUDIT] GoogleSignIn.initialize() resolved successfully in ProfileTab.');
+          console.log('[AUDIT] Post-Initialize actual runtime config values in ProfileTab:', {
+            passedClientId: googleClientId,
+            passedServerClientId: googleClientId
+          });
+        } catch (initErr: any) {
+          initErrorObj = initErr;
+          console.error('[AUDIT] GoogleSignIn.initialize() failed in ProfileTab!', initErr);
+          try {
+            console.error('[AUDIT] Initialize Error Full Properties in ProfileTab:', JSON.stringify(initErr, Object.getOwnPropertyNames(initErr), 2));
+          } catch (_) {}
+        }
+
+        console.log('[AUDIT] Before signIn() call in ProfileTab, checking state:', {
+          isPluginInitialized,
+          initError: initErrorObj ? (initErrorObj.message || String(initErrorObj)) : null
         });
 
+        if (!isPluginInitialized && initErrorObj) {
+          throw new Error(`GoogleSignIn.initialize() failed: ${initErrorObj.message || String(initErrorObj)}`);
+        }
+
+        console.log('[AUDIT] Invoking GoogleSignIn.signIn() in ProfileTab...');
         // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
         const result = await GoogleSignIn.signIn();
+        console.log('[AUDIT] GoogleSignIn.signIn() returned response successfully in ProfileTab.');
         
         const idToken = result.idToken;
         if (!idToken) {

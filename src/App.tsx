@@ -2818,15 +2818,43 @@ export default function App() {
                           throw new Error('Google Web Client ID is missing. Please set VITE_GOOGLE_CLIENT_ID in your environment/build settings.');
                         }
 
-                        // Initialize Google Sign-In with both clientId and serverClientId (as some environments/versions require)
-                        await GoogleSignIn.initialize({
-                          clientId: googleClientId,
-                          // @ts-ignore
-                          serverClientId: googleClientId,
+                        let isPluginInitialized = false;
+                        let initErrorObj: any = null;
+
+                        console.log('[AUDIT] Calling GoogleSignIn.initialize()...');
+                        try {
+                          await GoogleSignIn.initialize({
+                            clientId: googleClientId,
+                            // @ts-ignore
+                            serverClientId: googleClientId,
+                          });
+                          isPluginInitialized = true;
+                          console.log('[AUDIT] GoogleSignIn.initialize() resolved successfully.');
+                          console.log('[AUDIT] Post-Initialize actual runtime config values:', {
+                            passedClientId: googleClientId,
+                            passedServerClientId: googleClientId
+                          });
+                        } catch (initErr: any) {
+                          initErrorObj = initErr;
+                          console.error('[AUDIT] GoogleSignIn.initialize() failed!', initErr);
+                          try {
+                            console.error('[AUDIT] Initialize Error Full Properties:', JSON.stringify(initErr, Object.getOwnPropertyNames(initErr), 2));
+                          } catch (_) {}
+                        }
+
+                        console.log('[AUDIT] Before signIn() call, checking state:', {
+                          isPluginInitialized,
+                          initError: initErrorObj ? (initErrorObj.message || String(initErrorObj)) : null
                         });
 
+                        if (!isPluginInitialized && initErrorObj) {
+                          throw new Error(`GoogleSignIn.initialize() failed: ${initErrorObj.message || String(initErrorObj)}`);
+                        }
+
+                        console.log('[AUDIT] Invoking GoogleSignIn.signIn()...');
                         // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
                         const nativeResult = await GoogleSignIn.signIn();
+                        console.log('[AUDIT] GoogleSignIn.signIn() returned response successfully.');
                         
                         const idToken = nativeResult.idToken;
                         if (!idToken) {
