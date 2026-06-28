@@ -2783,7 +2783,7 @@ export default function App() {
               </p>
 
               {loginError && (
-                <div className="mb-4 text-red-500 text-xs bg-red-500/5 px-4 py-2 rounded-xl border border-red-500/10 text-left">
+                <div className="mb-4 text-red-400 text-[10px] font-mono whitespace-pre-wrap bg-zinc-950/80 border border-zinc-800 p-3 rounded-xl text-left max-h-40 overflow-y-auto leading-normal">
                   {loginError}
                 </div>
               )}
@@ -2839,7 +2839,15 @@ export default function App() {
                           setShowLoginBottomSheet(false);
                         }
                       } catch (err: any) {
-                        console.error('[Native Google Sign-In] BottomSheet native authentication exception:', err);
+                        console.error('[Native Google Sign-In] BottomSheet native authentication exception stack trace:', err);
+                        if (err && typeof err === 'object') {
+                          try {
+                            console.error('[Native Google Sign-In] BottomSheet FULL ERROR PROPERTIES:', JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
+                          } catch (inspectErr) {
+                            console.error('[Native Google Sign-In] BottomSheet error inspecting object:', inspectErr);
+                          }
+                        }
+
                         const errMsg = err?.message || String(err);
                         if (
                           errMsg.includes('cancelled') || 
@@ -2850,7 +2858,29 @@ export default function App() {
                         ) {
                           setLoginError(null);
                         } else {
-                          setLoginError(err?.message || 'Google Sign-In failed on native. Please verify configuration.');
+                          const code = err?.code || err?.statusCode || '';
+                          let detailStr = `🚨 FIREBASE/GOOGLE AUTH FAIL:\n`;
+                          detailStr += `• Code: ${code || 'N/A'}\n`;
+                          detailStr += `• Message: ${errMsg}\n`;
+                          detailStr += `• Error Keys: ${JSON.stringify(Object.keys(err || {}))}\n`;
+                          detailStr += `\n🔍 TROUBLESHOOTING ACTIONS:`;
+                          
+                          const lowerMsg = errMsg.toLowerCase();
+                          const lowerCode = String(code).toLowerCase();
+                          if (lowerMsg.includes('developer_error') || lowerMsg.includes('10') || lowerMsg.includes('12500') || lowerCode.includes('developer_error')) {
+                            detailStr += `\n1. SHA-1 Fingerprint mismatch. Ensure both the Release AND Debug SHA-1 keystore fingerprints are registered in your Firebase Android App settings.\n`;
+                            detailStr += `2. Google Cloud OAuth settings must match. Ensure the OAuth 2.0 Client ID of type "Web Application" in your Google Cloud Console has the correct configuration and that VITE_GOOGLE_CLIENT_ID matches it exactly.\n`;
+                            detailStr += `3. Confirm that google-services.json matches your Firebase app and is updated in your android/app directory.`;
+                          } else if (lowerMsg.includes('invalid-credential') || lowerCode.includes('invalid-credential') || lowerMsg.includes('invalid_grant')) {
+                            detailStr += `\n1. Web Client ID mismatch. Ensure VITE_GOOGLE_CLIENT_ID matches the correct client ID configured as web client in Firebase.\n`;
+                            detailStr += `2. Make sure the API key used in firebase initialization matches the Android app bundle identifier.`;
+                          } else {
+                            detailStr += `\n1. Ensure the SHA-1 fingerprints for this build are uploaded in Firebase.\n`;
+                            detailStr += `2. Double check if Google Play App Signing is enabled, and if so, copy the SHA-1 fingerprint from Play Console to your Firebase console.\n`;
+                            detailStr += `3. Ensure VITE_GOOGLE_CLIENT_ID is correct (Web Client ID, not Android Client ID).`;
+                          }
+                          
+                          setLoginError(detailStr);
                         }
                       } finally {
                         setLoginLoading(false);

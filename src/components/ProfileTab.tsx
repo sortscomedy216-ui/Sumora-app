@@ -517,7 +517,15 @@ export default function ProfileTab({
           }, 5000);
         }
       } catch (err: any) {
-        console.error('[Native Google Sign-In] Native authentication exception:', err);
+        console.error('[Native Google Sign-In] Native authentication exception stack trace:', err);
+        if (err && typeof err === 'object') {
+          try {
+            console.error('[Native Google Sign-In] FULL ERROR PROPERTIES:', JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
+          } catch (inspectErr) {
+            console.error('[Native Google Sign-In] Error inspecting object:', inspectErr);
+          }
+        }
+
         const errMsg = err?.message || String(err);
         if (
           errMsg.includes('cancelled') || 
@@ -528,7 +536,29 @@ export default function ProfileTab({
         ) {
           setLoginError(null);
         } else {
-          setLoginError(err?.message || 'Google Sign-In failed on native. Please verify configuration.');
+          const code = err?.code || err?.statusCode || '';
+          let detailStr = `🚨 FIREBASE/GOOGLE AUTH FAIL:\n`;
+          detailStr += `• Code: ${code || 'N/A'}\n`;
+          detailStr += `• Message: ${errMsg}\n`;
+          detailStr += `• Error Keys: ${JSON.stringify(Object.keys(err || {}))}\n`;
+          detailStr += `\n🔍 TROUBLESHOOTING ACTIONS:`;
+          
+          const lowerMsg = errMsg.toLowerCase();
+          const lowerCode = String(code).toLowerCase();
+          if (lowerMsg.includes('developer_error') || lowerMsg.includes('10') || lowerMsg.includes('12500') || lowerCode.includes('developer_error')) {
+            detailStr += `\n1. SHA-1 Fingerprint mismatch. Ensure both the Release AND Debug SHA-1 keystore fingerprints are registered in your Firebase Android App settings.\n`;
+            detailStr += `2. Google Cloud OAuth settings must match. Ensure the OAuth 2.0 Client ID of type "Web Application" in your Google Cloud Console has the correct configuration and that VITE_GOOGLE_CLIENT_ID matches it exactly.\n`;
+            detailStr += `3. Confirm that google-services.json matches your Firebase app and is updated in your android/app directory.`;
+          } else if (lowerMsg.includes('invalid-credential') || lowerCode.includes('invalid-credential') || lowerMsg.includes('invalid_grant')) {
+            detailStr += `\n1. Web Client ID mismatch. Ensure VITE_GOOGLE_CLIENT_ID matches the correct client ID configured as web client in Firebase.\n`;
+            detailStr += `2. Make sure the API key used in firebase initialization matches the Android app bundle identifier.`;
+          } else {
+            detailStr += `\n1. Ensure the SHA-1 fingerprints for this build are uploaded in Firebase.\n`;
+            detailStr += `2. Double check if Google Play App Signing is enabled, and if so, copy the SHA-1 fingerprint from Play Console to your Firebase console.\n`;
+            detailStr += `3. Ensure VITE_GOOGLE_CLIENT_ID is correct (Web Client ID, not Android Client ID).`;
+          }
+          
+          setLoginError(detailStr);
         }
       } finally {
         setAuthLoading(false);
@@ -837,7 +867,7 @@ export default function ProfileTab({
                   <AlertCircle className="w-4 h-4 text-white" />
                   <span>LOGIN SIGN-IN MESSAGE</span>
                 </div>
-                <p className="font-mono text-[9px] text-zinc-350 break-all bg-zinc-900 px-2 py-2 rounded border border-zinc-850 leading-snug">
+                <p className="whitespace-pre-wrap font-mono text-[9px] text-zinc-350 break-words bg-zinc-900 px-2 py-2 rounded border border-zinc-850 leading-snug">
                   {loginError}
                 </p>
                 {(loginError.includes('unauthorized-domain') || loginError.includes('auth/unauthorized-domain') || loginError.toLowerCase().includes('unauthorized')) && (
