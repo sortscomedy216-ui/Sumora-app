@@ -2811,16 +2811,18 @@ export default function App() {
                           console.warn('[Native Google Sign-In] BottomSheet SignOut warning:', e);
                         }
 
-                        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+                        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com';
                         console.log('[Native Google Sign-In] BottomSheet initiating native account picker with Client ID:', googleClientId);
                         
                         if (!googleClientId) {
                           throw new Error('Google Web Client ID is missing. Please set VITE_GOOGLE_CLIENT_ID in your environment/build settings.');
                         }
 
-                        // Initialize Google Sign-In with client ID
+                        // Initialize Google Sign-In with both clientId and serverClientId (as some environments/versions require)
                         await GoogleSignIn.initialize({
                           clientId: googleClientId,
+                          // @ts-ignore
+                          serverClientId: googleClientId,
                         });
 
                         // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
@@ -2865,6 +2867,11 @@ export default function App() {
                           let detailStr = `🚨 FIREBASE/GOOGLE AUTH FAIL:\n`;
                           detailStr += `• Code: ${code || 'N/A'}\n`;
                           detailStr += `• Message: ${errMsg}\n`;
+                          try {
+                            detailStr += `• Full Exception Details: ${JSON.stringify(err)}\n`;
+                          } catch (_) {
+                            detailStr += `• Full Exception Details: ${String(err)}\n`;
+                          }
                           detailStr += `• Error Keys: ${JSON.stringify(Object.keys(err || {}))}\n`;
                           detailStr += `\n🔍 TROUBLESHOOTING ACTIONS:`;
                           

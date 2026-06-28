@@ -1,26 +1,44 @@
 {
   "project_info": {
-    "project_number": "639646888966",
-    "project_id": "ais-dev-x2lza6kwhtkp7u3w5ay3by",
-    "storage_bucket": "ais-dev-x2lza6kwhtkp7u3w5ay3by.appspot.com"
+    "project_number": "1027856984949",
+    "project_id": "vedo-6afb8",
+    "storage_bucket": "vedo-6afb8.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:639646888966:android:da321a690e0c0fb9c4a639",
+        "mobilesdk_app_id": "1:1027856984949:android:b98c953811a4ad47a5813c",
         "android_client_info": {
           "package_name": "in.vedoworld.sumora"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "1027856984949-fluijgkdapu0b283lf96h68qertmdkgs.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "in.vedoworld.sumora",
+            "certificate_hash": "374288aea4cc5e44c315f75efd99abc78dbb9cdc"
+          }
+        },
+        {
+          "client_id": "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
-          "current_key": "AIzaSyPlaceholderAPIKeyForNativeRegistration"
+          "current_key": "AIzaSyDEB6o5prp8uL6xB4z2-PlqFVn5NIw_ysg"
         }
       ],
       "services": {
         "appinvite_service": {
-          "status": 1
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
