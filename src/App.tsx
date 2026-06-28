@@ -2814,6 +2814,10 @@ export default function App() {
                         const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
                         console.log('[Native Google Sign-In] BottomSheet initiating native account picker with Client ID:', googleClientId);
                         
+                        if (!googleClientId) {
+                          throw new Error('Google Web Client ID is missing. Please set VITE_GOOGLE_CLIENT_ID in your environment/build settings.');
+                        }
+
                         // Initialize Google Sign-In with client ID
                         await GoogleSignIn.initialize({
                           clientId: googleClientId,
