@@ -527,13 +527,16 @@ export default function ProfileTab({
         }
 
         const errMsg = err?.message || String(err);
-        if (
+        const isUserCancelCode = err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request';
+        
+        // We only silent-ignore cancellation if it is on WEB and not an APK.
+        // On APK, "cancelled" or "cancel" can be thrown by the Credential Manager on Android if there is a SHA-1 fingerprint or Client ID mismatch!
+        if (!isMobileApk && (
           errMsg.includes('cancelled') || 
           errMsg.includes('cancel') || 
           errMsg.includes('closed') ||
-          err?.code === 'auth/popup-closed-by-user' ||
-          err?.code === 'auth/cancelled-popup-request'
-        ) {
+          isUserCancelCode
+        )) {
           setLoginError(null);
         } else {
           const code = err?.code || err?.statusCode || '';
@@ -545,7 +548,14 @@ export default function ProfileTab({
           
           const lowerMsg = errMsg.toLowerCase();
           const lowerCode = String(code).toLowerCase();
-          if (lowerMsg.includes('developer_error') || lowerMsg.includes('10') || lowerMsg.includes('12500') || lowerCode.includes('developer_error')) {
+          
+          if (lowerMsg.includes('cancelled') || lowerMsg.includes('canceled') || lowerMsg.includes('cancel') || lowerMsg.includes('closed')) {
+            detailStr += `\n\n⚠️ NOTE ON ANDROID 'CANCELLED' ERRORS:`;
+            detailStr += `\nOn Android, Google Credential Manager aborts and throws a generic "cancelled" or "cancel" exception if any of these configuration details are mismatched:`;
+            detailStr += `\n1. SHA-1/SHA-256 Fingerprint: Make sure the Release and Debug SHA fingerprints of your APK keystore are added inside your Firebase Project Settings -> Android App.`;
+            detailStr += `\n2. Google Play Console: If you use Google Play App Signing, make sure you copy the SHA-1 from Play Console and add it to Firebase.`;
+            detailStr += `\n3. Web Client ID: Ensure VITE_GOOGLE_CLIENT_ID matches the CLIENT ID of type "Web Application" (not Android client) in the Google Cloud/Firebase console.`;
+          } else if (lowerMsg.includes('developer_error') || lowerMsg.includes('10') || lowerMsg.includes('12500') || lowerCode.includes('developer_error')) {
             detailStr += `\n1. SHA-1 Fingerprint mismatch. Ensure both the Release AND Debug SHA-1 keystore fingerprints are registered in your Firebase Android App settings.\n`;
             detailStr += `2. Google Cloud OAuth settings must match. Ensure the OAuth 2.0 Client ID of type "Web Application" in your Google Cloud Console has the correct configuration and that VITE_GOOGLE_CLIENT_ID matches it exactly.\n`;
             detailStr += `3. Confirm that google-services.json matches your Firebase app and is updated in your android/app directory.`;

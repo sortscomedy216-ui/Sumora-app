@@ -125,6 +125,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
+      - name: Print Android Debug Keystore Fingerprints (SHA-1 & SHA-256)
+        run: |
+          echo "================================================================================"
+          echo "              ANDROID SIGNING REPORT (SHA-1 & SHA-256 fingerprints)             "
+          echo "================================================================================"
+          cd android
+          chmod +x gradlew
+          ./gradlew signingReport
+          echo "================================================================================"
+
       - name: Locate and Rename Artifact
         run: |
           mkdir -p build-output
