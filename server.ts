@@ -91,6 +91,11 @@ async function startServer() {
     res.json({ status: "ok", stage: process.env.NODE_ENV || "development" });
   });
 
+  // FRONTEND ROUTE FALLBACK FOR OAUTH
+  app.get("/auth/google", (req, res) => {
+    res.redirect("/api/auth/google/login");
+  });
+
   // GOOGLE OAUTH - SERVER SIDE LOGIN FLOW
   app.get("/api/auth/google/login", (req, res) => {
     const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";

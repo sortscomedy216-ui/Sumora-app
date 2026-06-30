@@ -87,12 +87,6 @@ const preloadPinImages = async (pinsList: Pin[]) => {
 };
 
 export default function App() {
-  if (typeof window !== 'undefined' && window.location.pathname === '/auth/google') {
-    const apiUrl = import.meta.env.VITE_API_URL || 'https://sumora-app.onrender.com';
-    window.location.replace(`${apiUrl}/api/auth/google/login`);
-    return null;
-  }
-
   const isMobileApk = typeof window !== 'undefined' && (
     window.location.origin.includes('capacitor://') || 
     (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))

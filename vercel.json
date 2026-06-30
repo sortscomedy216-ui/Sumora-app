@@ -1,0 +1,15 @@
+{
+  "redirects": [
+    {
+      "source": "/auth/google",
+      "destination": "https://sumora-app.onrender.com/api/auth/google/login",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
