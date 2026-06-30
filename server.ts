@@ -4,6 +4,8 @@ dotenv.config();
 import express from "express";
 import cors from "cors";
 import path from "path";
+import crypto from "crypto";
+import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
 import { initializeApp, getApps, getApp, App, cert } from "firebase-admin/app";
@@ -82,6 +84,7 @@ async function startServer() {
   // Global parse middlewares with elevated size limits to handle image base64 uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  app.use(cookieParser());
 
   // HEALTH CHECK
   app.get("/api/health", (req, res) => {
@@ -97,8 +100,20 @@ async function startServer() {
     const protocol = req.headers['x-forwarded-proto'] || req.protocol;
     const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
     
+    // Generate PKCE code verifier and challenge
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    
+    // Store code verifier in an HTTP-only cookie
+    res.cookie('pkce_verifier', codeVerifier, {
+      httpOnly: true,
+      secure: protocol === 'https',
+      maxAge: 10 * 60 * 1000, // 10 minutes
+      sameSite: 'lax',
+    });
+
     const scope = "email profile";
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent`;
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&code_challenge=${codeChallenge}&code_challenge_method=S256`;
     
     res.redirect(authUrl);
   });
@@ -108,6 +123,14 @@ async function startServer() {
     if (!code) {
       return res.status(400).send("No code provided by Google.");
     }
+    
+    const codeVerifier = req.cookies?.pkce_verifier;
+    if (!codeVerifier) {
+      return res.status(400).send("PKCE verifier cookie not found or expired. Please try logging in again.");
+    }
+    
+    // Clear the verifier cookie
+    res.clearCookie('pkce_verifier');
 
     try {
       const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
@@ -121,7 +144,7 @@ async function startServer() {
       const protocol = req.headers['x-forwarded-proto'] || req.protocol;
       const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
 
-      // 1. Exchange code for tokens
+      // 1. Exchange code for tokens (with PKCE verifier)
       const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -130,7 +153,8 @@ async function startServer() {
           client_id: clientId,
           client_secret: clientSecret,
           redirect_uri: redirectUri,
-          grant_type: "authorization_code"
+          grant_type: "authorization_code",
+          code_verifier: codeVerifier
         }).toString()
       });
 
@@ -186,57 +210,12 @@ async function startServer() {
       // We use the custom scheme configured in AndroidManifest.xml
       const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
       
-      // We send an HTML page that attempts to redirect using window.location
-      // and provides a fallback link if automatic redirect fails.
-      res.send(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <title>Logging in...</title>
-          <script>
-            window.location.href = "${appRedirectUrl}";
-            setTimeout(() => {
-              // Try to close if it's a popup or Capacitor Browser
-              window.close();
-            }, 1000);
-          </script>
-        </head>
-        <body style="font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh;">
-          <h2>Login Successful!</h2>
-          <p>Redirecting you back to the app...</p>
-          <p>If nothing happens, <a href="${appRedirectUrl}">click here</a>.</p>
-        </body>
-        </html>
-      `);
+      // We send a redirect
+      res.redirect(appRedirectUrl);
 
     } catch (err: any) {
       console.error("[OAuth Server Error]", err);
       res.status(500).send(`Internal Server Error during Google Auth: ${err.message}`);
-    }
-  });
-
-  // GOOGLE OAUTH - NATIVE LOGIN HELPER
-  // Native app opens a webview to /?mobileAuthGate=true which does Firebase signInWithPopup.
-  // Then the webview posts the Firebase ID Token to this endpoint to receive a Custom Token for native login.
-  app.post("/api/auth/create-custom-token", async (req, res): Promise<any> => {
-    try {
-      const { idToken } = req.body;
-      if (!idToken) {
-        return res.status(400).json({ error: "Missing idToken" });
-      }
-
-      if (!firebaseAdminApp) {
-        return res.status(500).json({ error: "Firebase Admin is not configured." });
-      }
-
-      const adminAuth = getAuth(firebaseAdminApp);
-      const decodedToken = await adminAuth.verifyIdToken(idToken);
-      const customToken = await adminAuth.createCustomToken(decodedToken.uid);
-
-      return res.json({ customToken });
-    } catch (err: any) {
-      console.error("[Create Custom Token Error]", err);
-      return res.status(500).json({ error: err.message });
     }
   });
 

@@ -22,13 +22,12 @@ import SettingsDrawer, {
   renderLightFaq, 
   renderLightSupport 
 } from './components/SettingsDrawer';
-import { auth, isRealFirebase, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
-import { onAuthStateChanged, signOut, deleteUser, signInWithPopup, signInWithCredential, signInWithCustomToken, GoogleAuthProvider } from 'firebase/auth';
+import { auth, isRealFirebase, db, handleFirestoreError, OperationType } from './firebase';
+import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken } from 'firebase/auth';
 import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
 
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
-import MobileAuthGate from './components/MobileAuthGate';
 import StableMasonryGrid from './components/StableMasonryGrid';
 import SkeletonFeed from './components/SkeletonFeed';
 import { setupPushNotificationsAtStartup, requestPushPermissionAndRegister, syncFcmTokenWithUser } from './utils/pushNotifications';
@@ -439,11 +438,6 @@ export default function App() {
   // Authentication states
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
-
-  // Check for specialized parameters (e.g., Mobile Login Gateway)
-  const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-  const isMobileAuth = urlParams.get('isMobileAuth') === 'true' || urlParams.get('mobileAuthGate') === 'true';
-  const sessionId = urlParams.get('sessionId');
 
   // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
   useEffect(() => {
@@ -2061,10 +2055,6 @@ export default function App() {
     setShowSplash(false);
   };
 
-  if (isMobileAuth) {
-    return <MobileAuthGate sessionId={sessionId || ''} />;
-  }
-
   if (showSplash) {
     return <Splash onComplete={handleSplashComplete} />;
   }
@@ -2825,7 +2815,7 @@ export default function App() {
               {/* Google log in option button */}
               <button
                 onClick={async () => {
-                  if (!isRealFirebase || !auth || !googleProvider) {
+                  if (!isRealFirebase || !auth) {
                     setLoginError("Firebase parameters not fully configured.");
                     return;
                   }
@@ -2836,44 +2826,23 @@ export default function App() {
                     const isMobileApk = window.location.origin.includes('capacitor://') || 
                                         (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
+                    const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
+                    const authUrl = `${apiUrl}/api/auth/google/login`;
+
                     if (isMobileApk) {
                       try {
-                        const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
-                        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', `${apiUrl}/?mobileAuthGate=true`);
-                        await Browser.open({ url: `${apiUrl}/?mobileAuthGate=true` });
+                        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
+                        await Browser.open({ url: authUrl });
                       } catch (err: any) {
                         console.error('[Native Google Sign-In] Browser open failed:', err);
                         setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
                       }
-                      setLoginLoading(false);
-                      return;
-                    }
-                    
-                    // Set parameters
-                    googleProvider.setCustomParameters({
-                      prompt: 'select_account'
-                    });
-
-                    const result = await signInWithPopup(auth, googleProvider);
-                    if (result.user) {
-                      // Direct setup/sync is already done by our global onAuthStateChanged listener!
-                      setShowLoginBottomSheet(false);
+                    } else {
+                      window.location.href = authUrl;
                     }
                   } catch (err: any) {
                     console.error("Error signing in inside bottom sheet:", err);
-                    const errCode = err?.code || '';
-                    const errMsg = err?.message || '';
-                    if (
-                      errCode === 'auth/popup-closed-by-user' || 
-                      errCode === 'auth/cancelled-popup-request' ||
-                      errMsg.includes('popup-closed-by-user') ||
-                      errMsg.includes('cancelled-popup-request')
-                    ) {
-                      // Gracefully handle cancelled/closed popup without listing red error alerts
-                      setLoginError(null);
-                    } else {
-                      setLoginError(err?.message || "Failed to sign in with Google.");
-                    }
+                    setLoginError(err?.message || "Failed to sign in with Google.");
                   } finally {
                     setLoginLoading(false);
                   }

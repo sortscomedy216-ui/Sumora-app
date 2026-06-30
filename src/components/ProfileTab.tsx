@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send } from 'lucide-react';
 import { Pin, User } from '../types';
-import { isRealFirebase, auth, googleProvider, db } from '../firebase';
-import { signInWithPopup, signOut, updateProfile, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+import { isRealFirebase, auth, db } from '../firebase';
+import { signOut, updateProfile } from 'firebase/auth';
 import { Browser } from '@capacitor/browser';
 
 import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
@@ -462,89 +462,28 @@ export default function ProfileTab({
       return 'https://sumora.vedoworld.in';
     };
 
-    if (isMobileApk) {
-      if (!isRealFirebase || !auth) {
-        setLoginError('Firebase is currently unconfigured or unavailable.');
-        return;
-      }
-      setAuthLoading(true);
-      setIsCheckingUser(true);
-      try {
-        const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
-        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', `${apiUrl}/?mobileAuthGate=true`);
-        await Browser.open({ url: `${apiUrl}/?mobileAuthGate=true` });
-      } catch (err: any) {
-        console.error('[Native Google Sign-In] Browser open failed:', err);
-        setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
-      } finally {
-        setAuthLoading(false);
-        setIsCheckingUser(false);
-      }
+    if (!isRealFirebase || !auth) {
+      setLoginError('Firebase is currently unconfigured or unavailable.');
       return;
     }
-
-    if (!isRealFirebase || !auth || !googleProvider) {
-      console.log('Detected unconfigured Firebase environment. Secure authenticated logins require a valid Firebase setup.');
-      setLoginError('Firebase is currently unconfigured or unavailable. Only authenticated secure Google logins can be processed.');
-      return;
-    }
-
+    setAuthLoading(true);
+    setIsCheckingUser(true);
     try {
-      setIsCheckingUser(true);
+      const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
+      const authUrl = `${apiUrl}/api/auth/google/login`;
       
-      // Force sign-out before triggering key authentication to prevent auto-reusing credentials
-      try {
-        await signOut(auth);
-        console.log('[FIREBASE AUDIT] Pre-login web session signed out successfully.');
-      } catch (soErr) {
-        console.warn('[FIREBASE AUDIT] Pre-login web signout error bypassed:', soErr);
-      }
-
-      // Configure Google Auth provider to always force Google Account selection
-      googleProvider.setCustomParameters({
-        prompt: 'select_account'
-      });
-
-      console.log('Initiating Google Login via popup with forced select_account prompt...');
-      const result = await signInWithPopup(auth, googleProvider);
-      if (result.user) {
-        const userObj: User = {
-          uid: result.user.uid,
-          displayName: result.user.displayName,
-          email: result.user.email,
-          photoURL: result.user.photoURL
-        };
-        onLogin(userObj);
-        console.log('Firebase Google auth successful:', result.user.email);
-        
-        // Trigger highly visible "LOGIN successful" popup toast
-        setSuccessToast("LOGIN successful");
-        setTimeout(() => {
-          setSuccessToast(null);
-        }, 5000);
+      if (isMobileApk) {
+        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
+        await Browser.open({ url: authUrl });
+      } else {
+        console.log('[Web Google Sign-In] Redirecting to OAuth login:', authUrl);
+        window.location.href = authUrl;
       }
     } catch (err: any) {
-      console.error('Firebase Auth error context details:', err);
-      
-      const errCode = err?.code || '';
-      const errMsg = err?.message || '';
-      
-      if (
-        errCode === 'auth/popup-closed-by-user' || 
-        errCode === 'auth/cancelled-popup-request' ||
-        errMsg.includes('popup-closed-by-user') ||
-        errMsg.includes('cancelled-popup-request')
-      ) {
-        // Quietly fail or reset, do not show any warnings to the user
-        setLoginError(null);
-      } else {
-        setLoginError(err?.message || 'Google Sign-In failed. Please try again.');
-        // Auto-dismiss the error box after 6 seconds
-        setTimeout(() => {
-          setLoginError(null);
-        }, 6000);
-      }
+      console.error('[Google Sign-In] Auth redirect failed:', err);
+      setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
     } finally {
+      setAuthLoading(false);
       setIsCheckingUser(false);
     }
   };

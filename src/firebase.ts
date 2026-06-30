@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, signOut } from 'firebase/auth';
 import { getFirestore, initializeFirestore } from 'firebase/firestore';
 // @ts-ignore
 import firebaseConfig from './firebase-applet-config.json';
@@ -127,7 +127,6 @@ export function isFirebaseConfigured(): boolean {
 let app;
 let auth: any = null;
 let db: any = null;
-let googleProvider: any = null;
 let isRealFirebase = false;
 
 // Robust audit output at boot
@@ -149,10 +148,6 @@ if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
       console.warn('[FIREBASE AUDIT] Failed to initializeFirestore with long polling, falling back to getFirestore:', fsErr);
       db = getFirestore(app);
     }
-    googleProvider = new GoogleAuthProvider();
-    googleProvider.setCustomParameters({
-      prompt: 'select_account'
-    });
     isRealFirebase = true;
     console.log('[FIREBASE AUDIT] Firebase successfully initialized! isRealFirebase = true');
   } catch (err) {
@@ -162,7 +157,7 @@ if (activeConfig && activeConfig.apiKey && activeConfig.apiKey.trim() !== '') {
   console.log('[FIREBASE AUDIT] Initialization skipped. Reason: apiKey is empty or missing in final config. isRealFirebase = false');
 }
 
-export { auth, db, googleProvider, isRealFirebase };
+export { auth, db, isRealFirebase };
 
 // Provide structured Firebase error helper as mandated by firebase-integration skill
 export enum OperationType {
