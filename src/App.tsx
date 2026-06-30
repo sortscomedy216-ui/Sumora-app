@@ -442,7 +442,7 @@ export default function App() {
 
   // Check for specialized parameters (e.g., Mobile Login Gateway)
   const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-  const isMobileAuth = urlParams.get('isMobileAuth') === 'true';
+  const isMobileAuth = urlParams.get('isMobileAuth') === 'true' || urlParams.get('mobileAuthGate') === 'true';
   const sessionId = urlParams.get('sessionId');
 
   // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
@@ -2061,8 +2061,8 @@ export default function App() {
     setShowSplash(false);
   };
 
-  if (isMobileAuth && sessionId) {
-    return <MobileAuthGate sessionId={sessionId} />;
+  if (isMobileAuth) {
+    return <MobileAuthGate sessionId={sessionId || ''} />;
   }
 
   if (showSplash) {
