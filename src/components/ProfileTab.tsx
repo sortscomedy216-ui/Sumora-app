@@ -4,7 +4,7 @@ import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, 
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, googleProvider, db } from '../firebase';
 import { signInWithPopup, signOut, updateProfile, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
-import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
+import { Browser } from '@capacitor/browser';
 
 import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
@@ -470,141 +470,12 @@ export default function ProfileTab({
       setAuthLoading(true);
       setIsCheckingUser(true);
       try {
-        // Sign out first to avoid cached session issues
-        try {
-          await signOut(auth);
-        } catch (e) {
-          console.warn('[Native Google Sign-In] SignOut warning:', e);
-        }
-
-        const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com';
-        console.log('[Native Google Sign-In] Initiating native account picker with Client ID:', googleClientId);
-        
-        if (!googleClientId) {
-          throw new Error('Google Web Client ID is missing. Please set VITE_GOOGLE_CLIENT_ID in your environment/build settings.');
-        }
-
-        let isPluginInitialized = false;
-        let initErrorObj: any = null;
-
-        console.log('[AUDIT] Calling GoogleSignIn.initialize() in ProfileTab...');
-        try {
-          await GoogleSignIn.initialize({
-            clientId: googleClientId,
-            // @ts-ignore
-            serverClientId: googleClientId,
-          });
-          isPluginInitialized = true;
-          console.log('[AUDIT] GoogleSignIn.initialize() resolved successfully in ProfileTab.');
-          console.log('[AUDIT] Post-Initialize actual runtime config values in ProfileTab:', {
-            passedClientId: googleClientId,
-            passedServerClientId: googleClientId
-          });
-        } catch (initErr: any) {
-          initErrorObj = initErr;
-          console.error('[AUDIT] GoogleSignIn.initialize() failed in ProfileTab!', initErr);
-          try {
-            console.error('[AUDIT] Initialize Error Full Properties in ProfileTab:', JSON.stringify(initErr, Object.getOwnPropertyNames(initErr), 2));
-          } catch (_) {}
-        }
-
-        console.log('[AUDIT] Before signIn() call in ProfileTab, checking state:', {
-          isPluginInitialized,
-          initError: initErrorObj ? (initErrorObj.message || String(initErrorObj)) : null
-        });
-
-        if (!isPluginInitialized && initErrorObj) {
-          throw new Error(`GoogleSignIn.initialize() failed: ${initErrorObj.message || String(initErrorObj)}`);
-        }
-
-        console.log('[AUDIT] Invoking GoogleSignIn.signIn() in ProfileTab...');
-        // Native Google Sign-In using Capawesome (Credential Manager / Identity Services)
-        const result = await GoogleSignIn.signIn();
-        console.log('[AUDIT] GoogleSignIn.signIn() returned response successfully in ProfileTab.');
-        
-        const idToken = result.idToken;
-        if (!idToken) {
-          throw new Error('Google Sign-In succeeded but no ID Token was received. Please ensure VITE_GOOGLE_CLIENT_ID is set correctly.');
-        }
-        
-        console.log('[Native Google Sign-In] Successfully received Google ID Token. Authenticating with Firebase...');
-        const credential = GoogleAuthProvider.credential(idToken);
-        const firebaseResult = await signInWithCredential(auth, credential);
-        
-        if (firebaseResult.user) {
-          const userObj: User = {
-            uid: firebaseResult.user.uid,
-            displayName: firebaseResult.user.displayName,
-            email: firebaseResult.user.email,
-            photoURL: firebaseResult.user.photoURL
-          };
-          onLogin(userObj);
-          console.log('[Native Google Sign-In] Firebase authentication successful:', firebaseResult.user.email);
-          
-          setSuccessToast("LOGIN successful");
-          setTimeout(() => {
-            setSuccessToast(null);
-          }, 5000);
-        }
+        const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
+        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', `${apiUrl}/?mobileAuthGate=true`);
+        await Browser.open({ url: `${apiUrl}/?mobileAuthGate=true` });
       } catch (err: any) {
-        console.error('[Native Google Sign-In] Native authentication exception stack trace:', err);
-        if (err && typeof err === 'object') {
-          try {
-            console.error('[Native Google Sign-In] FULL ERROR PROPERTIES:', JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
-          } catch (inspectErr) {
-            console.error('[Native Google Sign-In] Error inspecting object:', inspectErr);
-          }
-        }
-
-        const errMsg = err?.message || String(err);
-        const isUserCancelCode = err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request';
-        
-        // We only silent-ignore cancellation if it is on WEB and not an APK.
-        // On APK, "cancelled" or "cancel" can be thrown by the Credential Manager on Android if there is a SHA-1 fingerprint or Client ID mismatch!
-        if (!isMobileApk && (
-          errMsg.includes('cancelled') || 
-          errMsg.includes('cancel') || 
-          errMsg.includes('closed') ||
-          isUserCancelCode
-        )) {
-          setLoginError(null);
-        } else {
-          const code = err?.code || err?.statusCode || '';
-          let detailStr = `🚨 FIREBASE/GOOGLE AUTH FAIL:\n`;
-          detailStr += `• Code: ${code || 'N/A'}\n`;
-          detailStr += `• Message: ${errMsg}\n`;
-          try {
-            detailStr += `• Full Exception Details: ${JSON.stringify(err)}\n`;
-          } catch (_) {
-            detailStr += `• Full Exception Details: ${String(err)}\n`;
-          }
-          detailStr += `• Error Keys: ${JSON.stringify(Object.keys(err || {}))}\n`;
-          detailStr += `\n🔍 TROUBLESHOOTING ACTIONS:`;
-          
-          const lowerMsg = errMsg.toLowerCase();
-          const lowerCode = String(code).toLowerCase();
-          
-          if (lowerMsg.includes('cancelled') || lowerMsg.includes('canceled') || lowerMsg.includes('cancel') || lowerMsg.includes('closed')) {
-            detailStr += `\n\n⚠️ NOTE ON ANDROID 'CANCELLED' ERRORS:`;
-            detailStr += `\nOn Android, Google Credential Manager aborts and throws a generic "cancelled" or "cancel" exception if any of these configuration details are mismatched:`;
-            detailStr += `\n1. SHA-1/SHA-256 Fingerprint: Make sure the Release and Debug SHA fingerprints of your APK keystore are added inside your Firebase Project Settings -> Android App.`;
-            detailStr += `\n2. Google Play Console: If you use Google Play App Signing, make sure you copy the SHA-1 from Play Console and add it to Firebase.`;
-            detailStr += `\n3. Web Client ID: Ensure VITE_GOOGLE_CLIENT_ID matches the CLIENT ID of type "Web Application" (not Android client) in the Google Cloud/Firebase console.`;
-          } else if (lowerMsg.includes('developer_error') || lowerMsg.includes('10') || lowerMsg.includes('12500') || lowerCode.includes('developer_error')) {
-            detailStr += `\n1. SHA-1 Fingerprint mismatch. Ensure both the Release AND Debug SHA-1 keystore fingerprints are registered in your Firebase Android App settings.\n`;
-            detailStr += `2. Google Cloud OAuth settings must match. Ensure the OAuth 2.0 Client ID of type "Web Application" in your Google Cloud Console has the correct configuration and that VITE_GOOGLE_CLIENT_ID matches it exactly.\n`;
-            detailStr += `3. Confirm that google-services.json matches your Firebase app and is updated in your android/app directory.`;
-          } else if (lowerMsg.includes('invalid-credential') || lowerCode.includes('invalid-credential') || lowerMsg.includes('invalid_grant')) {
-            detailStr += `\n1. Web Client ID mismatch. Ensure VITE_GOOGLE_CLIENT_ID matches the correct client ID configured as web client in Firebase.\n`;
-            detailStr += `2. Make sure the API key used in firebase initialization matches the Android app bundle identifier.`;
-          } else {
-            detailStr += `\n1. Ensure the SHA-1 fingerprints for this build are uploaded in Firebase.\n`;
-            detailStr += `2. Double check if Google Play App Signing is enabled, and if so, copy the SHA-1 fingerprint from Play Console to your Firebase console.\n`;
-            detailStr += `3. Ensure VITE_GOOGLE_CLIENT_ID is correct (Web Client ID, not Android Client ID).`;
-          }
-          
-          setLoginError(detailStr);
-        }
+        console.error('[Native Google Sign-In] Browser open failed:', err);
+        setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
       } finally {
         setAuthLoading(false);
         setIsCheckingUser(false);

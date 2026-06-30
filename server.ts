@@ -88,6 +88,158 @@ async function startServer() {
     res.json({ status: "ok", stage: process.env.NODE_ENV || "development" });
   });
 
+  // GOOGLE OAUTH - SERVER SIDE LOGIN FLOW
+  app.get("/api/auth/google/login", (req, res) => {
+    const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+    
+    // Determine the base API URL (could be localhost, render, or ai studio)
+    const host = req.headers.host;
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+    const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+    
+    const scope = "email profile";
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent`;
+    
+    res.redirect(authUrl);
+  });
+
+  app.get("/api/auth/google/callback", async (req, res): Promise<any> => {
+    const code = req.query.code as string;
+    if (!code) {
+      return res.status(400).send("No code provided by Google.");
+    }
+
+    try {
+      const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      
+      if (!clientSecret) {
+        return res.status(500).send("GOOGLE_CLIENT_SECRET is missing on the server. Please add it to your environment secrets.");
+      }
+
+      const host = req.headers.host;
+      const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+      const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+
+      // 1. Exchange code for tokens
+      const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code"
+        }).toString()
+      });
+
+      const tokenData = await tokenResponse.json();
+      if (!tokenData.access_token || !tokenData.id_token) {
+        console.error("Token Exchange Failed:", tokenData);
+        return res.status(400).send("Failed to exchange code for tokens.");
+      }
+
+      // 2. Fetch user profile from Google using the access token
+      const profileResponse = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      });
+      const profileData = await profileResponse.json();
+      
+      if (!profileData.email) {
+        return res.status(400).send("Failed to fetch user email from Google.");
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).send("Firebase Admin is not configured. Cannot generate Custom Token.");
+      }
+
+      const adminAuth = getAuth(firebaseAdminApp);
+      
+      // 3. Create or Update Firebase User
+      let uid = profileData.id;
+      try {
+        await adminAuth.getUser(uid);
+        // Update user if needed
+        await adminAuth.updateUser(uid, {
+          email: profileData.email,
+          displayName: profileData.name,
+          photoURL: profileData.picture,
+        });
+      } catch (err: any) {
+        if (err.code === 'auth/user-not-found') {
+          await adminAuth.createUser({
+            uid: uid,
+            email: profileData.email,
+            displayName: profileData.name,
+            photoURL: profileData.picture,
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      // 4. Generate a Firebase Custom Token
+      const customToken = await adminAuth.createCustomToken(uid);
+
+      // 5. Redirect back to the native app with the token
+      // We use the custom scheme configured in AndroidManifest.xml
+      const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
+      
+      // We send an HTML page that attempts to redirect using window.location
+      // and provides a fallback link if automatic redirect fails.
+      res.send(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Logging in...</title>
+          <script>
+            window.location.href = "${appRedirectUrl}";
+            setTimeout(() => {
+              // Try to close if it's a popup or Capacitor Browser
+              window.close();
+            }, 1000);
+          </script>
+        </head>
+        <body style="font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh;">
+          <h2>Login Successful!</h2>
+          <p>Redirecting you back to the app...</p>
+          <p>If nothing happens, <a href="${appRedirectUrl}">click here</a>.</p>
+        </body>
+        </html>
+      `);
+
+    } catch (err: any) {
+      console.error("[OAuth Server Error]", err);
+      res.status(500).send(`Internal Server Error during Google Auth: ${err.message}`);
+    }
+  });
+
+  // GOOGLE OAUTH - NATIVE LOGIN HELPER
+  // Native app opens a webview to /?mobileAuthGate=true which does Firebase signInWithPopup.
+  // Then the webview posts the Firebase ID Token to this endpoint to receive a Custom Token for native login.
+  app.post("/api/auth/create-custom-token", async (req, res): Promise<any> => {
+    try {
+      const { idToken } = req.body;
+      if (!idToken) {
+        return res.status(400).json({ error: "Missing idToken" });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminAuth = getAuth(firebaseAdminApp);
+      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const customToken = await adminAuth.createCustomToken(decodedToken.uid);
+
+      return res.json({ customToken });
+    } catch (err: any) {
+      console.error("[Create Custom Token Error]", err);
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   // CONFIGURATION API (Dynamic runtime environment config for Cloudinary)
   app.get("/api/config", (req, res) => {
     res.json({

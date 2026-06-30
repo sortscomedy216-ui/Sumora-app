@@ -66,49 +66,34 @@ export default function MobileAuthGate({ sessionId }: MobileAuthGateProps) {
         try {
           setLoading(true);
 
-          // Check if this user is in the admins collection in Firestore (runs securely browser-side)
-          let isAdminValue = false;
-          try {
-            const adminDocRef = doc(db, 'admins', user.uid);
-            const adminDocSnap = await getDoc(adminDocRef);
-            if (adminDocSnap.exists() && adminDocSnap.data()?.role === 'admin') {
-              isAdminValue = true;
-              console.log("[FIREBASE AUDIT] Admin access confirmed in browser-side check for:", user.uid);
-            }
-          } catch (adminErr: any) {
-            console.warn("[FIREBASE AUDIT] Pre-check admin verify bypassed on secure page:", adminErr?.message);
-          }
-
-          console.log("[FIREBASE AUDIT] Step 4: Writing session to auth_polls collection. SessionId:", sessionId, "isAdmin:", isAdminValue);
-          // Write auth state to shared polls collection
-          await setDoc(doc(db, 'auth_polls', sessionId), {
-            uid: user.uid,
-            displayName: user.displayName || 'Sumora Explorer',
-            email: user.email || '',
-            photoURL: user.photoURL || '',
-            isAdmin: isAdminValue,
-            timestamp: new Date()
-          });
-          console.log("[FIREBASE AUDIT] Step 5: Session link document created successfully in Firestore. Success state true.");
+          console.log("[FIREBASE AUDIT] Fetching ID token...");
+          const idToken = await user.getIdToken();
           
-          // Save local user session so the user is also logged in locally on this web browser device!
-          try {
-            const localUser = {
-              uid: user.uid,
-              displayName: user.displayName || 'Sumora Explorer',
-              email: user.email || '',
-              photoURL: user.photoURL || '',
-              isAdmin: isAdminValue
-            };
-            localStorage.setItem('sumora_user', JSON.stringify(localUser));
-          } catch (storageErr) {
-            console.warn("[MobileAuthGate] Failed to persist local user session:", storageErr);
+          console.log("[FIREBASE AUDIT] Requesting custom token from server...");
+          const apiUrl = import.meta.env.VITE_API_URL || '';
+          const res = await fetch(`${apiUrl}/api/auth/create-custom-token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken })
+          });
+          
+          if (!res.ok) {
+            throw new Error('Failed to create custom token on server.');
           }
+          
+          const { customToken } = await res.json();
+          console.log("[FIREBASE AUDIT] Received custom token, redirecting deep link to native app...");
+          
+          // Trigger deep link which will be intercepted by AppUrlOpen listener
+          window.location.href = `in.vedoworld.sumora://auth?token=${customToken}`;
 
-          setSuccess(true);
-          setLoading(false);
+          // Delay slightly so the change registers, then close
+          setTimeout(async () => {
+             setSuccess(true);
+             setLoading(false);
+          }, 1000);
         } catch (err: any) {
-          console.error("[FIREBASE AUDIT] Step 4 Fail: Failed writing state to auth_polls document:", err);
+          console.error("[FIREBASE AUDIT] Native authentication sync failed:", err);
           setError(err?.message || "Failed to synchronize authentication.");
           setLoading(false);
         }
