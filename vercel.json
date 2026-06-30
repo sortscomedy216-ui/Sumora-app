@@ -2,7 +2,7 @@
   "redirects": [
     {
       "source": "/auth/google",
-      "destination": "https://sumora-app.onrender.com/api/auth/google/login",
+      "destination": "https://api.sumora.vedoworld.in/api/auth/google/login",
       "permanent": false
     }
   ],

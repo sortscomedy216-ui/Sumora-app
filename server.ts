@@ -103,7 +103,9 @@ async function startServer() {
     // Determine the base API URL (could be localhost, render, or ai studio)
     const host = req.headers.host;
     const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+    const redirectUri = process.env.VITE_API_URL 
+      ? `${process.env.VITE_API_URL.replace(/\/$/, '')}/api/auth/google/callback`
+      : `${protocol}://${host}/api/auth/google/callback`;
     
     // Generate PKCE code verifier and challenge
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
@@ -112,13 +114,32 @@ async function startServer() {
     // Store code verifier in an HTTP-only cookie
     res.cookie('pkce_verifier', codeVerifier, {
       httpOnly: true,
-      secure: protocol === 'https',
+      secure: protocol === 'https' || (process.env.VITE_API_URL && process.env.VITE_API_URL.startsWith('https')),
       maxAge: 10 * 60 * 1000, // 10 minutes
       sameSite: 'lax',
     });
 
     const scope = "email profile";
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+    
+    // Debug logging
+    console.log("=== OAUTH LOGIN DEBUG ===");
+    console.log("client_id:", clientId);
+    console.log("redirect_uri:", redirectUri);
+    console.log("response_type: code");
+    console.log("scope:", scope);
+    console.log("COMPLETE URL:", authUrl);
+    console.log("=========================");
+
+    if (req.query.debug === 'true') {
+      return res.json({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: scope,
+        complete_url: authUrl
+      });
+    }
     
     res.redirect(authUrl);
   });
@@ -147,7 +168,9 @@ async function startServer() {
 
       const host = req.headers.host;
       const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-      const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+      const redirectUri = process.env.VITE_API_URL 
+        ? `${process.env.VITE_API_URL.replace(/\/$/, '')}/api/auth/google/callback`
+        : `${protocol}://${host}/api/auth/google/callback`;
 
       // 1. Exchange code for tokens (with PKCE verifier)
       const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
