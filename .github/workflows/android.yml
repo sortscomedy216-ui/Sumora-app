@@ -73,10 +73,30 @@ jobs:
           if [ ! -f "capacitor.config.json" ]; then
             npx cap init Sumora in.vedoworld.sumora --web-dir=dist
           fi
+          
+          # If the android folder exists but is missing crucial gradle build files, handle it robustly
+          if [ -d "android" ] && [ ! -f "android/build.gradle" ]; then
+            echo "Warning: android directory exists but is missing gradle build files. Reinitializing..."
+            # Back up google-services.json if it exists
+            if [ -f "android/app/google-services.json" ]; then
+              echo "Backing up google-services.json..."
+              cp android/app/google-services.json temp-google-services.json
+            fi
+            rm -rf android
+          fi
+          
           if [ ! -d "android" ]; then
+            echo "Adding Android platform via Capacitor..."
             npx cap add android
+            
+            # Restore google-services.json if we backed it up
+            if [ -f "temp-google-services.json" ]; then
+              echo "Restoring google-services.json..."
+              mkdir -p android/app
+              mv temp-google-services.json android/app/google-services.json
+            fi
           else
-            echo "Android directory already exists in the repository, skipping 'cap add android'."
+            echo "Android directory already exists and is complete."
           fi
 
       - name: Generate Professional App Icon Assets from SVG Logo
@@ -113,11 +133,6 @@ jobs:
 
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
-
-      - name: Force Regenerate Gradle Wrapper to Fix Corrupt JAR
-        run: |
-          cd android
-          gradle wrapper
 
       - name: Assemble Debug APK using Gradle
         run: |
