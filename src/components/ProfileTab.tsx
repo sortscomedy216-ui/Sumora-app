@@ -469,8 +469,8 @@ export default function ProfileTab({
     setAuthLoading(true);
     setIsCheckingUser(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || (window.location.protocol + "//" + window.location.host);
-      const authUrl = `${apiUrl}/api/auth/google/login`;
+      const appUrl = import.meta.env.VITE_APP_URL || (window.location.protocol + "//" + window.location.host);
+      const authUrl = `${appUrl}/auth/google`;
       
       if (isMobileApk) {
         console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
