@@ -1164,11 +1164,8 @@ export default function App() {
               } else {
                 console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
                 if (cachedToken) {
-                  await setDoc(userRef, {
-                    fcmToken: cachedToken,
-                    fcmTokenUpdatedAt: serverTimestamp()
-                  }, { merge: true });
-                  console.log("User FCM Token synced into existing users/{uid} document directly during login.");
+                  await syncFcmTokenWithUser(firebaseUser.uid);
+                  console.log("User FCM Token synced into existing users/{uid} document and fcm_tokens/{token} directly during login/startup.");
                 }
               }
 
@@ -1220,6 +1217,8 @@ export default function App() {
           if (Capacitor.isNativePlatform()) {
             console.log("[PushNotifications] Google login detected on native Android. Generating FCM token now...");
             requestPushPermissionAndRegister();
+            // Secure fallback: Sync existing/cached FCM token immediately with the new user ID
+            syncFcmTokenWithUser(firebaseUser.uid);
           } else {
             // Securely sync the user's existing FCM Token to their Firestore document upon login
             syncFcmTokenWithUser(firebaseUser.uid);
