@@ -2932,17 +2932,25 @@ export default function App() {
                     const isMobileApk = window.location.origin.includes('capacitor://') || 
                                         (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
-                    const appUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://sumora.vedoworld.in" : (window.location.protocol + "//" + window.location.host);
+                    const apiUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://api.sumora.vedoworld.in" : (import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in");
                     const platformQuery = isMobileApk ? 'android' : 'web';
-                    const authUrl = `${appUrl}/auth/google?platform=${platformQuery}`;
+                    const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platformQuery}`;
 
                     if (isMobileApk) {
                       try {
                         console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
+                        
+                        const browserListener = await Browser.addListener('browserFinished', () => {
+                          console.log('[Native Google Sign-In] User closed the browser.');
+                          setLoginLoading(false);
+                          browserListener.remove();
+                        });
+                        
                         await Browser.open({ url: authUrl });
                       } catch (err: any) {
                         console.error('[Native Google Sign-In] Browser open failed:', err);
                         setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
+                        setLoginLoading(false);
                       }
                     } else {
                       window.location.href = authUrl;
@@ -2950,9 +2958,11 @@ export default function App() {
                   } catch (err: any) {
                     console.error("Error signing in inside bottom sheet:", err);
                     setLoginError(err?.message || "Failed to sign in with Google.");
-                  } finally {
                     setLoginLoading(false);
                   }
+                  // Do not put setLoginLoading(false) in a finally block here,
+                  // because we want the spinner to persist while the external browser is open
+                  // until either browserFinished or oauth-flow-finished fires.
                 }}
                 disabled={loginLoading}
                 className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl bg-white text-black hover:bg-zinc-100 font-bold text-sm tracking-tight transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 select-none shadow-md"

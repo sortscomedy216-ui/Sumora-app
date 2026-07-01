@@ -479,6 +479,14 @@ export default function ProfileTab({
       
       if (isMobileApk) {
         console.log('[Native Google Sign-In] Redirecting to backend OAuth page:', authUrl);
+        
+        const browserListener = await Browser.addListener('browserFinished', () => {
+          console.log('[Native Google Sign-In] User closed the browser.');
+          setAuthLoading(false);
+          setIsCheckingUser(false);
+          browserListener.remove();
+        });
+        
         await Browser.open({ url: authUrl });
       } else {
         console.log('[Web Google Sign-In] Redirecting to OAuth login:', authUrl);
@@ -487,10 +495,10 @@ export default function ProfileTab({
     } catch (err: any) {
       console.error('[Google Sign-In] Auth failed:', err);
       setLoginError(`Google Sign-In Error: ${err?.message || String(err)}`);
-    } finally {
       setAuthLoading(false);
       setIsCheckingUser(false);
     }
+    // Removed `finally` block to allow the loading state to persist while the browser is open
   };
 
   const handleLogoutAction = async () => {

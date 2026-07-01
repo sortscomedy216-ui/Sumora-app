@@ -135,7 +135,7 @@ async function startServer() {
       httpOnly: true,
       secure: true,
       maxAge: 10 * 60 * 1000, // 10 minutes
-      sameSite: 'none',
+      sameSite: 'lax',
     });
 
     const platform = req.query.platform === 'web' ? 'web' : 'android';
@@ -184,7 +184,7 @@ async function startServer() {
     res.clearCookie('pkce_verifier', {
       httpOnly: true,
       secure: true,
-      sameSite: 'none',
+      sameSite: 'lax',
     });
 
     try {
@@ -287,9 +287,41 @@ async function startServer() {
         res.redirect(`${webUrl}/?token=${customToken}`);
       } else {
         // Native app custom scheme
-        const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
-        console.log(`[OAuth Callback] EXACT REDIRECT STATEMENT BEING EXECUTED FOR ANDROID: res.redirect('${appRedirectUrl.replace(customToken, '[HIDDEN_TOKEN]')}');`);
-        res.redirect(appRedirectUrl);
+        // Using intent:// scheme to reliably trigger Android deep linking from Chrome Custom Tabs
+        const appPackage = "in.vedoworld.sumora";
+        const appScheme = "in.vedoworld.sumora";
+        
+        const intentUrl = `intent://auth?token=${customToken}#Intent;scheme=${appScheme};package=${appPackage};end;`;
+        const fallbackUrl = `${appScheme}://auth?token=${customToken}`;
+        
+        console.log(`[OAuth Callback] Executing JS redirect for Android: ${intentUrl.replace(customToken, '[HIDDEN_TOKEN]')}`);
+        
+        res.send(`
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <title>Logging in...</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background-color: #18181b; color: white; }
+              .loader { border: 4px solid #3f3f46; border-top: 4px solid #ef4444; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin-bottom: 20px; }
+              @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+              a { color: #ef4444; text-decoration: none; font-weight: bold; padding: 10px 20px; border: 1px solid #ef4444; border-radius: 8px; margin-top: 20px; }
+            </style>
+          </head>
+          <body>
+            <div class="loader"></div>
+            <p>Returning to Sumora...</p>
+            <a href="${fallbackUrl}">Click here if not redirected</a>
+            <script>
+              window.location.href = "${intentUrl}";
+              setTimeout(function() {
+                window.location.href = "${fallbackUrl}";
+              }, 2000);
+            </script>
+          </body>
+          </html>
+        `);
       }
 
     } catch (err: any) {
