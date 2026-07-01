@@ -290,6 +290,26 @@ export default function App() {
     };
   }, []);
 
+  // Web fallback interceptor for Server-Side Google OAuth Login (when redirect returns to browser)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || window.location.origin.includes('localhost') || window.location.origin.includes('sumora.vedoworld.in')) {
+      const urlParams = new URLSearchParams(window.location.search);
+      const token = urlParams.get('token');
+      if (token && auth) {
+        console.log('[Web OAuth] Found token in URL, authenticating...');
+        signInWithCustomToken(auth, token).then(() => {
+          setShowLoginBottomSheet(false);
+          console.log('[Web OAuth] Authenticated successfully!');
+          // Remove token from URL to avoid leaking or re-triggering
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }).catch((e) => {
+          console.error('[Web OAuth] Failed to sign in:', e);
+          setLoginError('Failed to sign in via Web Server OAuth flow.');
+        });
+      }
+    }
+  }, [auth]);
+
   useEffect(() => {
     const handleHashChange = () => {
       setUrlHash(window.location.hash);
@@ -1192,6 +1212,20 @@ export default function App() {
                 console.log("User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
               } else {
                 console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
+                
+                // Update photo and email if they changed from Google
+                const updates: any = {};
+                if (firebaseUser.photoURL && userSnap.data().photoURL !== firebaseUser.photoURL) {
+                  updates.photoURL = firebaseUser.photoURL;
+                }
+                if (firebaseUser.email && userSnap.data().email !== firebaseUser.email) {
+                  updates.email = firebaseUser.email;
+                }
+                
+                if (Object.keys(updates).length > 0) {
+                  await setDoc(userRef, updates, { merge: true });
+                }
+
                 if (cachedToken) {
                   await syncFcmTokenWithUser(firebaseUser.uid);
                   console.log("User FCM Token synced into existing users/{uid} document and fcm_tokens/{token} directly during login/startup.");
@@ -1758,6 +1792,17 @@ export default function App() {
           console.log("User Registered - doc created inside users/{uid} collection for:", user.uid);
         } else {
           console.log("User Verified - doc already exists in users/{uid} collection for:", user.uid);
+          // Update photo and email if they changed from Google
+          const updates: any = {};
+          if (user.photoURL && userSnap.data().photoURL !== user.photoURL) {
+            updates.photoURL = user.photoURL;
+          }
+          if (user.email && userSnap.data().email !== user.email) {
+            updates.email = user.email;
+          }
+          if (Object.keys(updates).length > 0) {
+            await setDoc(userRef, updates, { merge: true });
+          }
         }
 
         const docRef = doc(db, 'admins', user.uid);
@@ -2827,7 +2872,8 @@ export default function App() {
                                         (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
                     const appUrl = import.meta.env.VITE_APP_URL || (window.location.protocol + "//" + window.location.host);
-                    const authUrl = `${appUrl}/auth/google`;
+                    const platformQuery = isMobileApk ? 'android' : 'web';
+                    const authUrl = `${appUrl}/auth/google?platform=${platformQuery}`;
 
                     if (isMobileApk) {
                       try {

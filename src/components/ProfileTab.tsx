@@ -469,11 +469,12 @@ export default function ProfileTab({
     setAuthLoading(true);
     setIsCheckingUser(true);
     try {
-      const appUrl = import.meta.env.VITE_APP_URL || (window.location.protocol + "//" + window.location.host);
-      const authUrl = `${appUrl}/auth/google`;
+      const apiUrl = import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in";
+      const platform = isMobileApk ? 'android' : 'web';
+      const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platform}`;
       
       if (isMobileApk) {
-        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
+        console.log('[Native Google Sign-In] Redirecting to backend OAuth page:', authUrl);
         await Browser.open({ url: authUrl });
       } else {
         console.log('[Web Google Sign-In] Redirecting to OAuth login:', authUrl);

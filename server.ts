@@ -76,6 +76,7 @@ try {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1); // Trust first proxy (Render, Vercel, etc)
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
   // Verify required OAuth environment variables on startup
@@ -110,7 +111,8 @@ async function startServer() {
 
   // FRONTEND ROUTE FALLBACK FOR OAUTH
   app.get("/auth/google", (req, res) => {
-    res.redirect("/api/auth/google/login");
+    const platform = req.query.platform === 'web' ? 'web' : 'android';
+    res.redirect(`/api/auth/google/login?platform=${platform}`);
   });
 
   // GOOGLE OAUTH - SERVER SIDE LOGIN FLOW
@@ -136,8 +138,11 @@ async function startServer() {
       sameSite: 'none',
     });
 
+    const platform = req.query.platform === 'web' ? 'web' : 'android';
+    const state = encodeURIComponent(JSON.stringify({ platform }));
+
     const scope = "email profile";
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
     
     // Debug logging
     console.log("=== OAUTH LOGIN DEBUG ===");
@@ -235,21 +240,25 @@ async function startServer() {
       // 3. Create or Update Firebase User
       let uid = profileData.id;
       try {
-        await adminAuth.getUser(uid);
-        // Update user if needed
+        // First, check if a user with this email already exists
+        const existingUser = await adminAuth.getUserByEmail(profileData.email);
+        uid = existingUser.uid; // Use the existing Firebase UID
+        
+        // Optionally update their profile with latest Google data
         await adminAuth.updateUser(uid, {
-          email: profileData.email,
-          displayName: profileData.name,
-          photoURL: profileData.picture,
+          displayName: profileData.name || existingUser.displayName,
+          photoURL: profileData.picture || existingUser.photoURL,
         });
       } catch (err: any) {
         if (err.code === 'auth/user-not-found') {
-          await adminAuth.createUser({
-            uid: uid,
+          // User does not exist, safe to create a new one
+          const newUser = await adminAuth.createUser({
+            uid: profileData.id,
             email: profileData.email,
             displayName: profileData.name,
             photoURL: profileData.picture,
           });
+          uid = newUser.uid;
         } else {
           throw err;
         }
@@ -258,12 +267,28 @@ async function startServer() {
       // 4. Generate a Firebase Custom Token
       const customToken = await adminAuth.createCustomToken(uid);
 
-      // 5. Redirect back to the native app with the token
-      // We use the custom scheme configured in AndroidManifest.xml
-      const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
-      
-      // We send a redirect
-      res.redirect(appRedirectUrl);
+      // Parse state to determine platform
+      let platform = 'android';
+      if (req.query.state) {
+        try {
+          const stateData = JSON.parse(decodeURIComponent(req.query.state as string));
+          if (stateData && stateData.platform) {
+            platform = stateData.platform;
+          }
+        } catch (e) {
+          console.warn("Failed to parse state:", e);
+        }
+      }
+
+      // 5. Redirect back to the appropriate app with the token
+      if (platform === 'web') {
+        const webUrl = process.env.VITE_APP_URL || "https://sumora.vedoworld.in";
+        res.redirect(`${webUrl}/?token=${customToken}`);
+      } else {
+        // Native app custom scheme
+        const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
+        res.redirect(appRedirectUrl);
+      }
 
     } catch (err: any) {
       console.error("[OAuth Server Error]", err);

@@ -980,7 +980,7 @@ export default function SettingsDrawer({
                   setCustomApiUrl(e.target.value);
                   setSaveSuccessMsg(null);
                 }}
-                placeholder="https://your-app.onrender.com"
+                placeholder="https://api.sumora.vedoworld.in"
                 className="w-full px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-red-500 font-mono"
               />
             </div>
