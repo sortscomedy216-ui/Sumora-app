@@ -93,24 +93,39 @@ export default function App() {
   );
 
   const [showSplash, setShowSplash] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.hash) {
-      if (getDocSectionFromHash(window.location.hash)) {
+    if (typeof window !== 'undefined') {
+      if (window.location.search.includes('token=')) {
         return false;
+      }
+      if (window.location.hash) {
+        if (getDocSectionFromHash(window.location.hash)) {
+          return false;
+        }
       }
     }
     return true;
   });
 
   const [isInitiallyLoading, setIsInitiallyLoading] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.hash) {
-      if (getDocSectionFromHash(window.location.hash)) {
+    if (typeof window !== 'undefined') {
+      if (window.location.search.includes('token=')) {
         return false;
+      }
+      if (window.location.hash) {
+        if (getDocSectionFromHash(window.location.hash)) {
+          return false;
+        }
       }
     }
     return true;
   });
 
-  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'upload' | 'profile'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'upload' | 'profile'>(() => {
+    if (typeof window !== 'undefined' && window.location.search.includes('token=')) {
+      return 'profile';
+    }
+    return 'home';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -275,6 +290,12 @@ export default function App() {
             if (auth) {
               await signInWithCustomToken(auth, token);
               setShowLoginBottomSheet(false);
+              setActiveTab('profile');
+              const toastEvent = new CustomEvent('show-in-app-notification', {
+                detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
+              });
+              window.dispatchEvent(toastEvent);
+              requestPushPermissionAndRegister();
               console.log('[AppUrlOpen] Authenticated successfully!');
             }
           } catch (e) {
@@ -299,6 +320,12 @@ export default function App() {
         console.log('[Web OAuth] Found token in URL, authenticating...');
         signInWithCustomToken(auth, token).then(() => {
           setShowLoginBottomSheet(false);
+          setActiveTab('profile');
+          const toastEvent = new CustomEvent('show-in-app-notification', {
+            detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
+          });
+          window.dispatchEvent(toastEvent);
+          requestPushPermissionAndRegister();
           console.log('[Web OAuth] Authenticated successfully!');
           // Remove token from URL to avoid leaking or re-triggering
           window.history.replaceState({}, document.title, window.location.pathname);
