@@ -28,8 +28,7 @@ export function getApiUrl(path: string): string {
 
   // 3. If running in Capacitor (Android APK), we must use an absolute server URL.
   if (isCapacitorNative) {
-    // Fallback to the current deployed public pre-production/shared server's URL in AI Studio
-    const serverUrl = "https://ais-pre-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app".replace(/\/$/, '');
+    const serverUrl = "https://api.sumora.vedoworld.in".replace(/\/$/, '');
     return `${serverUrl}${path.startsWith('/') ? path : '/' + path}`;
   }
 

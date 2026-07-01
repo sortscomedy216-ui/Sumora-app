@@ -26,6 +26,8 @@ var import_dotenv = __toESM(require("dotenv"), 1);
 var import_express = __toESM(require("express"), 1);
 var import_cors = __toESM(require("cors"), 1);
 var import_path = __toESM(require("path"), 1);
+var import_crypto = __toESM(require("crypto"), 1);
+var import_cookie_parser = __toESM(require("cookie-parser"), 1);
 var import_url = require("url");
 var import_vite = require("vite");
 var import_app = require("firebase-admin/app");
@@ -82,12 +84,166 @@ try {
 }
 async function startServer() {
   const app = (0, import_express.default)();
+  app.set("trust proxy", 1);
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3e3;
+  const startupClientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+  const startupClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!startupClientId || !startupClientSecret) {
+    console.error(`
+      [FATAL ERROR] OAuth Environment Variables Missing:
+      VITE_GOOGLE_CLIENT_ID present: ${!!startupClientId}
+      GOOGLE_CLIENT_SECRET present: ${!!startupClientSecret}
+      
+      You MUST configure GOOGLE_CLIENT_SECRET in the Render environment or .env file 
+      for the Google OAuth flow to exchange codes for tokens successfully.
+    `);
+  } else {
+    console.log("[OAuth] Configuration OK: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are present.");
+  }
   app.use((0, import_cors.default)());
   app.use(import_express.default.json({ limit: "50mb" }));
   app.use(import_express.default.urlencoded({ limit: "50mb", extended: true }));
+  app.use((0, import_cookie_parser.default)());
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", stage: process.env.NODE_ENV || "development" });
+  });
+  app.get("/auth/google", (req, res) => {
+    const platform = req.query.platform === "web" ? "web" : "android";
+    res.redirect(`/api/auth/google/login?platform=${platform}`);
+  });
+  app.get("/api/auth/google/login", (req, res) => {
+    const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+    const host = req.headers.host;
+    const protocol = req.headers["x-forwarded-proto"] || req.protocol;
+    const redirectUri = process.env.VITE_API_URL ? `${process.env.VITE_API_URL.replace(/\/$/, "")}/api/auth/google/callback` : `${protocol}://${host}/api/auth/google/callback`;
+    const codeVerifier = import_crypto.default.randomBytes(32).toString("base64url");
+    const codeChallenge = import_crypto.default.createHash("sha256").update(codeVerifier).digest("base64url");
+    res.cookie("pkce_verifier", codeVerifier, {
+      httpOnly: true,
+      secure: true,
+      maxAge: 10 * 60 * 1e3,
+      // 10 minutes
+      sameSite: "none"
+    });
+    const platform = req.query.platform === "web" ? "web" : "android";
+    const state = encodeURIComponent(JSON.stringify({ platform }));
+    const scope = "email profile";
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+    console.log("=== OAUTH LOGIN DEBUG ===");
+    console.log("client_id:", clientId);
+    console.log("redirect_uri:", redirectUri);
+    console.log("response_type: code");
+    console.log("scope:", scope);
+    console.log("COMPLETE URL:", authUrl);
+    console.log("=========================");
+    if (req.query.debug === "true") {
+      return res.json({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope,
+        complete_url: authUrl
+      });
+    }
+    res.redirect(authUrl);
+  });
+  app.get("/api/auth/google/callback", async (req, res) => {
+    console.log("[OAuth Callback] Headers:", req.headers.cookie);
+    console.log("[OAuth Callback] Parsed cookies:", req.cookies);
+    const code = req.query.code;
+    if (!code) {
+      return res.status(400).send("No code provided by Google.");
+    }
+    const codeVerifier = req.cookies?.pkce_verifier;
+    if (!codeVerifier) {
+      return res.status(400).send("PKCE verifier cookie not found or expired. Please try logging in again.");
+    }
+    res.clearCookie("pkce_verifier", {
+      httpOnly: true,
+      secure: true,
+      sameSite: "none"
+    });
+    try {
+      const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      if (!clientSecret) {
+        return res.status(500).send("GOOGLE_CLIENT_SECRET is missing on the server. Please add it to your environment secrets.");
+      }
+      const host = req.headers.host;
+      const protocol = req.headers["x-forwarded-proto"] || req.protocol;
+      const redirectUri = process.env.VITE_API_URL ? `${process.env.VITE_API_URL.replace(/\/$/, "")}/api/auth/google/callback` : `${protocol}://${host}/api/auth/google/callback`;
+      const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+          code_verifier: codeVerifier
+        }).toString()
+      });
+      const tokenData = await tokenResponse.json();
+      if (!tokenData.access_token || !tokenData.id_token) {
+        console.error("Token Exchange Failed:", tokenData);
+        return res.status(400).send("Failed to exchange code for tokens.");
+      }
+      const profileResponse = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      });
+      const profileData = await profileResponse.json();
+      if (!profileData.email) {
+        return res.status(400).send("Failed to fetch user email from Google.");
+      }
+      if (!firebaseAdminApp) {
+        return res.status(500).send("Firebase Admin is not configured. Cannot generate Custom Token.");
+      }
+      const adminAuth = (0, import_auth.getAuth)(firebaseAdminApp);
+      let uid = profileData.id;
+      try {
+        const existingUser = await adminAuth.getUserByEmail(profileData.email);
+        uid = existingUser.uid;
+        await adminAuth.updateUser(uid, {
+          displayName: profileData.name || existingUser.displayName,
+          photoURL: profileData.picture || existingUser.photoURL
+        });
+      } catch (err) {
+        if (err.code === "auth/user-not-found") {
+          const newUser = await adminAuth.createUser({
+            uid: profileData.id,
+            email: profileData.email,
+            displayName: profileData.name,
+            photoURL: profileData.picture
+          });
+          uid = newUser.uid;
+        } else {
+          throw err;
+        }
+      }
+      const customToken = await adminAuth.createCustomToken(uid);
+      let platform = "android";
+      if (req.query.state) {
+        try {
+          const stateData = JSON.parse(decodeURIComponent(req.query.state));
+          if (stateData && stateData.platform) {
+            platform = stateData.platform;
+          }
+        } catch (e) {
+          console.warn("Failed to parse state:", e);
+        }
+      }
+      if (platform === "web") {
+        const webUrl = process.env.VITE_APP_URL || "https://sumora.vedoworld.in";
+        res.redirect(`${webUrl}/?token=${customToken}`);
+      } else {
+        const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
+        res.redirect(appRedirectUrl);
+      }
+    } catch (err) {
+      console.error("[OAuth Server Error]", err);
+      res.status(500).send(`Internal Server Error during Google Auth: ${err.message}`);
+    }
   });
   app.get("/api/config", (req, res) => {
     res.json({

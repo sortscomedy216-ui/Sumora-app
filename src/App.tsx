@@ -2871,7 +2871,7 @@ export default function App() {
                     const isMobileApk = window.location.origin.includes('capacitor://') || 
                                         (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
-                    const appUrl = import.meta.env.VITE_APP_URL || (window.location.protocol + "//" + window.location.host);
+                    const appUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://sumora.vedoworld.in" : (window.location.protocol + "//" + window.location.host);
                     const platformQuery = isMobileApk ? 'android' : 'web';
                     const authUrl = `${appUrl}/auth/google?platform=${platformQuery}`;
 

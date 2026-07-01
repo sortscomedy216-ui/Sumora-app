@@ -453,12 +453,6 @@ export default function ProfileTab({
         return savedOrigin;
       }
       
-      if (import.meta.env.VITE_APP_URL) {
-        let envUrl = import.meta.env.VITE_APP_URL.trim();
-        if (!envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
-          return envUrl.replace(/\/$/, '');
-        }
-      }
       return 'https://sumora.vedoworld.in';
     };
 
@@ -469,7 +463,7 @@ export default function ProfileTab({
     setAuthLoading(true);
     setIsCheckingUser(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in";
+      const apiUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://api.sumora.vedoworld.in" : (import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in");
       const platform = isMobileApk ? 'android' : 'web';
       const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platform}`;
       
@@ -730,7 +724,7 @@ export default function ProfileTab({
                   <div className="text-[9px] text-zinc-450 leading-normal mt-2 space-y-1 flex flex-col">
                     <p>💡 <strong className="text-white">Authorized Domain Action Required:</strong> Add this domain in your Firebase console to enable Google integration:</p>
                     <div className="p-2 bg-zinc-900 border border-zinc-800 rounded-lg font-mono text-[9px] text-white select-all text-center uppercase tracking-wider">
-                      {window.location.hostname || 'ais-dev-x2lza6kwhtkp7u3w5ay3by-639646888966.asia-east1.run.app'}
+                      {window.location.hostname || 'sumora.vedoworld.in'}
                     </div>
                   </div>
                 )}
