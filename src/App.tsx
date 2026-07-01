@@ -23,7 +23,7 @@ import SettingsDrawer, {
   renderLightSupport 
 } from './components/SettingsDrawer';
 import { auth, isRealFirebase, db, handleFirestoreError, OperationType } from './firebase';
-import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken } from 'firebase/auth';
+import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
 
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
@@ -273,37 +273,54 @@ export default function App() {
 
   // Deep link interceptor for Server-Side Google OAuth Login
   useEffect(() => {
-    const listener = CapApp.addListener('appUrlOpen', async (data) => {
-      console.log('[AppUrlOpen] Received deep link:', data.url);
-      if (data.url.includes('auth?token=')) {
-        const url = new URL(data.url);
-        const token = url.searchParams.get('token');
-        if (token) {
-          try {
-            await Browser.close();
-            console.log('[AppUrlOpen] Closed browser.');
-          } catch (e) {
-            console.log('[AppUrlOpen] Browser close ignored.');
-          }
-          try {
-            console.log('[AppUrlOpen] Authenticating with custom token...');
-            if (auth) {
-              await signInWithCustomToken(auth, token);
-              setShowLoginBottomSheet(false);
-              setActiveTab('profile');
-              const toastEvent = new CustomEvent('show-in-app-notification', {
-                detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-              });
-              window.dispatchEvent(toastEvent);
-              requestPushPermissionAndRegister();
-              console.log('[AppUrlOpen] Authenticated successfully!');
+    const handleDeepLink = async (urlStr: string) => {
+      console.log('[AppUrlOpen] Received deep link:', urlStr);
+      if (urlStr.includes('auth?token=')) {
+        try {
+          const url = new URL(urlStr);
+          const token = url.searchParams.get('token');
+          if (token) {
+            try {
+              await Browser.close();
+              console.log('[AppUrlOpen] Closed browser.');
+            } catch (e) {
+              console.log('[AppUrlOpen] Browser close ignored.');
             }
-          } catch (e) {
-            console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
-            setLoginError('Failed to sign in via Server OAuth flow.');
+            try {
+              console.log('[AppUrlOpen] Authenticating with custom token...');
+              if (auth) {
+                await signInWithCustomToken(auth, token);
+                setShowLoginBottomSheet(false);
+                setActiveTab('profile');
+                const toastEvent = new CustomEvent('show-in-app-notification', {
+                  detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
+                });
+                window.dispatchEvent(toastEvent);
+                requestPushPermissionAndRegister();
+                console.log('[AppUrlOpen] Authenticated successfully!');
+              }
+            } catch (e) {
+              console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
+              setLoginError('Failed to sign in via Server OAuth flow.');
+            }
           }
+        } catch (err) {
+          console.error('[AppUrlOpen] Failed to parse URL:', err);
         }
       }
+    };
+
+    // 1. Check for initial launch URL (Cold Start)
+    CapApp.getLaunchUrl().then((launchData) => {
+      if (launchData && launchData.url) {
+        console.log('[AppUrlOpen] Found launch URL on startup:', launchData.url);
+        handleDeepLink(launchData.url);
+      }
+    }).catch(err => console.error('[AppUrlOpen] Error getting launch URL:', err));
+
+    // 2. Listen for URLs while app is running (Warm Start)
+    const listener = CapApp.addListener('appUrlOpen', async (data) => {
+      handleDeepLink(data.url);
     });
     
     return () => {
@@ -2904,11 +2921,23 @@ export default function App() {
 
                     if (isMobileApk) {
                       try {
-                        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
-                        await Browser.open({ url: authUrl });
+                        console.log('[Native Google Sign-In] Initiating native flow...');
+                        const result = await GoogleSignIn.signIn();
+                        const idToken = result.idToken;
+                        if (idToken) {
+                          const credential = GoogleAuthProvider.credential(idToken);
+                          await signInWithCredential(auth, credential);
+                          setShowLoginBottomSheet(false);
+                          const toastEvent = new CustomEvent('show-in-app-notification', {
+                            detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
+                          });
+                          window.dispatchEvent(toastEvent);
+                        } else {
+                          throw new Error('No ID token returned from Google Sign-In');
+                        }
                       } catch (err: any) {
-                        console.error('[Native Google Sign-In] Browser open failed:', err);
-                        setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
+                        console.error('[Native Google Sign-In] Native plugin failed:', err);
+                        setLoginError(`Native Auth Error: ${err?.message || String(err)}`);
                       }
                     } else {
                       window.location.href = authUrl;
