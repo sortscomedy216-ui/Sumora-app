@@ -78,6 +78,23 @@ async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
+  // Verify required OAuth environment variables on startup
+  const startupClientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
+  const startupClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  
+  if (!startupClientId || !startupClientSecret) {
+    console.error(`
+      [FATAL ERROR] OAuth Environment Variables Missing:
+      VITE_GOOGLE_CLIENT_ID present: ${!!startupClientId}
+      GOOGLE_CLIENT_SECRET present: ${!!startupClientSecret}
+      
+      You MUST configure GOOGLE_CLIENT_SECRET in the Render environment or .env file 
+      for the Google OAuth flow to exchange codes for tokens successfully.
+    `);
+  } else {
+    console.log("[OAuth] Configuration OK: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are present.");
+  }
+
   // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
   app.use(cors());
 
@@ -114,9 +131,9 @@ async function startServer() {
     // Store code verifier in an HTTP-only cookie
     res.cookie('pkce_verifier', codeVerifier, {
       httpOnly: true,
-      secure: protocol === 'https' || (process.env.VITE_API_URL && process.env.VITE_API_URL.startsWith('https')),
+      secure: true,
       maxAge: 10 * 60 * 1000, // 10 minutes
-      sameSite: 'lax',
+      sameSite: 'none',
     });
 
     const scope = "email profile";
@@ -145,6 +162,9 @@ async function startServer() {
   });
 
   app.get("/api/auth/google/callback", async (req, res): Promise<any> => {
+    console.log("[OAuth Callback] Headers:", req.headers.cookie);
+    console.log("[OAuth Callback] Parsed cookies:", req.cookies);
+
     const code = req.query.code as string;
     if (!code) {
       return res.status(400).send("No code provided by Google.");
@@ -156,7 +176,11 @@ async function startServer() {
     }
     
     // Clear the verifier cookie
-    res.clearCookie('pkce_verifier');
+    res.clearCookie('pkce_verifier', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+    });
 
     try {
       const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
