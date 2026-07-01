@@ -238,9 +238,11 @@ async function startServer() {
         console.log(`[OAuth Callback] Redirecting Web to: ${webUrl}/?token=[HIDDEN_TOKEN]`);
         res.redirect(`${webUrl}/?token=${customToken}`);
       } else {
+        const appPackage = "in.vedoworld.sumora";
         const appScheme = "in.vedoworld.sumora";
-        const customSchemeUrl = `${appScheme}://auth?token=${customToken}`;
-        console.log(`[OAuth Callback] Executing JS redirect for Android: ${customSchemeUrl.replace(customToken, "[HIDDEN_TOKEN]")}`);
+        const intentUrl = `intent://auth?token=${customToken}#Intent;scheme=${appScheme};package=${appPackage};end;`;
+        const fallbackUrl = `${appScheme}://auth?token=${customToken}`;
+        console.log(`[OAuth Callback] Executing JS redirect for Android: ${intentUrl.replace(customToken, "[HIDDEN_TOKEN]")}`);
         res.send(`
           <!DOCTYPE html>
           <html>
@@ -257,9 +259,9 @@ async function startServer() {
           <body>
             <div class="loader"></div>
             <p>Returning to Sumora...</p>
-            <a href="${customSchemeUrl}">Click here if not redirected</a>
+            <a href="${fallbackUrl}">Click here if not redirected</a>
             <script>
-              window.location.href = "${customSchemeUrl}";
+              window.location.href = "${intentUrl}";
             </script>
           </body>
           </html>
