@@ -14,9 +14,5 @@
 	{
 		"pkg": "@capacitor/share",
 		"classpath": "com.capacitorjs.plugins.share.SharePlugin"
-	},
-	{
-		"pkg": "@capawesome/capacitor-google-sign-in",
-		"classpath": "io.capawesome.capacitorjs.plugins.googlesignin.GoogleSignInPlugin"
 	}
 ]

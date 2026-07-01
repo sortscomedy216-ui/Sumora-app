@@ -3,8 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send } from 'lucide-react';
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, db } from '../firebase';
-import { signOut, updateProfile, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
+import { signOut, updateProfile } from 'firebase/auth';
 import { Browser } from '@capacitor/browser';
 
 import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
@@ -423,6 +422,16 @@ export default function ProfileTab({
     }
   }, []);
 
+  useEffect(() => {
+    // Clear loading state when OAuth finishes successfully or fails globally
+    const handleOauthFinished = () => {
+      setAuthLoading(false);
+      setIsCheckingUser(false);
+    };
+    window.addEventListener('oauth-flow-finished', handleOauthFinished);
+    return () => window.removeEventListener('oauth-flow-finished', handleOauthFinished);
+  }, []);
+
   const handleGoogleLogin = async () => {
     setLoginError(null);
     
@@ -464,30 +473,14 @@ export default function ProfileTab({
     setAuthLoading(true);
     setIsCheckingUser(true);
     try {
+      const apiUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://api.sumora.vedoworld.in" : (import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in");
+      const platform = isMobileApk ? 'android' : 'web';
+      const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platform}`;
+      
       if (isMobileApk) {
-        console.log('[Native Google Sign-In] Initiating native flow...');
-        try {
-          const result = await GoogleSignIn.signIn();
-          const idToken = result.idToken;
-          if (idToken) {
-            const credential = GoogleAuthProvider.credential(idToken);
-            await signInWithCredential(auth, credential);
-            console.log('[Native Google Sign-In] Firebase auth successful');
-            const toastEvent = new CustomEvent('show-in-app-notification', {
-              detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-            });
-            window.dispatchEvent(toastEvent);
-          } else {
-             throw new Error('No ID token returned from Google Sign-In');
-          }
-        } catch (nativeErr: any) {
-           console.error('[Native Google Sign-In] Native plugin failed:', nativeErr);
-           throw nativeErr;
-        }
+        console.log('[Native Google Sign-In] Redirecting to backend OAuth page:', authUrl);
+        await Browser.open({ url: authUrl });
       } else {
-        const apiUrl = (window.location.origin.includes('localhost')) ? "https://api.sumora.vedoworld.in" : (import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in");
-        const platform = 'web';
-        const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platform}`;
         console.log('[Web Google Sign-In] Redirecting to OAuth login:', authUrl);
         window.location.href = authUrl;
       }

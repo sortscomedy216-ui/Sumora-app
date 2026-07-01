@@ -283,10 +283,12 @@ async function startServer() {
       // 5. Redirect back to the appropriate app with the token
       if (platform === 'web') {
         const webUrl = process.env.VITE_APP_URL || "https://sumora.vedoworld.in";
+        console.log(`[OAuth Callback] Redirecting Web to: ${webUrl}/?token=[HIDDEN_TOKEN]`);
         res.redirect(`${webUrl}/?token=${customToken}`);
       } else {
         // Native app custom scheme
         const appRedirectUrl = `in.vedoworld.sumora://auth?token=${customToken}`;
+        console.log(`[OAuth Callback] EXACT REDIRECT STATEMENT BEING EXECUTED FOR ANDROID: res.redirect('${appRedirectUrl.replace(customToken, '[HIDDEN_TOKEN]')}');`);
         res.redirect(appRedirectUrl);
       }
 

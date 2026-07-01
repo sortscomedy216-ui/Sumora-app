@@ -23,8 +23,7 @@ import SettingsDrawer, {
   renderLightSupport 
 } from './components/SettingsDrawer';
 import { auth, isRealFirebase, db, handleFirestoreError, OperationType } from './firebase';
-import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { GoogleSignIn } from '@capawesome/capacitor-google-sign-in';
+import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken } from 'firebase/auth';
 
 import { doc, getDoc, collection, getDocs, query, orderBy, deleteDoc, setDoc, addDoc, updateDoc, increment, serverTimestamp, onSnapshot, where, startAfter, limit } from 'firebase/firestore';
 import SumoraLogo from './components/SumoraLogo';
@@ -277,35 +276,52 @@ export default function App() {
       console.log('[AppUrlOpen] Received deep link:', urlStr);
       if (urlStr.includes('auth?token=')) {
         try {
-          const url = new URL(urlStr);
-          const token = url.searchParams.get('token');
+          let token: string | null = null;
+          try {
+            const url = new URL(urlStr);
+            token = url.searchParams.get('token');
+          } catch (e) {
+            console.log('[AppUrlOpen] new URL() parsing failed, falling back to regex.');
+            const tokenMatch = urlStr.match(/[?&]token=([^&]+)/);
+            token = tokenMatch ? tokenMatch[1] : null;
+          }
+
           if (token) {
+            console.log('[AppUrlOpen] Token extracted successfully.');
             try {
               await Browser.close();
               console.log('[AppUrlOpen] Closed browser.');
             } catch (e) {
-              console.log('[AppUrlOpen] Browser close ignored.');
+              console.log('[AppUrlOpen] Browser close ignored or failed.');
             }
             try {
-              console.log('[AppUrlOpen] Authenticating with custom token...');
+              console.log('[AppUrlOpen] signInWithCustomToken started...');
+              setLoginLoading(true);
               if (auth) {
                 await signInWithCustomToken(auth, token);
+                console.log('[AppUrlOpen] signInWithCustomToken success!');
                 setShowLoginBottomSheet(false);
-                setActiveTab('profile');
+                setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
+                console.log('[AppUrlOpen] Navigation to Home complete.');
                 const toastEvent = new CustomEvent('show-in-app-notification', {
                   detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
                 });
                 window.dispatchEvent(toastEvent);
                 requestPushPermissionAndRegister();
-                console.log('[AppUrlOpen] Authenticated successfully!');
               }
             } catch (e) {
               console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
               setLoginError('Failed to sign in via Server OAuth flow.');
+            } finally {
+              setLoginLoading(false);
+              console.log('[AppUrlOpen] Loading finished.');
+              window.dispatchEvent(new Event('oauth-flow-finished'));
             }
+          } else {
+            console.error('[AppUrlOpen] Token was missing in the parsed URL.');
           }
         } catch (err) {
-          console.error('[AppUrlOpen] Failed to parse URL:', err);
+          console.error('[AppUrlOpen] Failed to process URL:', err);
         }
       }
     };
@@ -337,7 +353,7 @@ export default function App() {
         console.log('[Web OAuth] Found token in URL, authenticating...');
         signInWithCustomToken(auth, token).then(() => {
           setShowLoginBottomSheet(false);
-          setActiveTab('profile');
+          setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
           const toastEvent = new CustomEvent('show-in-app-notification', {
             detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
           });
@@ -1226,6 +1242,7 @@ export default function App() {
 
     if (isRealFirebase && auth) {
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+        console.log("[Auth] Firebase Auth state changed:", firebaseUser ? `User ID ${firebaseUser.uid}` : "No user");
         // Clean up previous admin listener if any
         if (unsubscribeAdmin) {
           unsubscribeAdmin();
@@ -1253,9 +1270,9 @@ export default function App() {
                   fcmToken: cachedToken,
                   fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null
                 });
-                console.log("User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
+                console.log("[Auth] User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
               } else {
-                console.log("User Verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
+                console.log("[Auth] Firestore user verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
                 
                 // Update photo and email if they changed from Google
                 const updates: any = {};
@@ -2921,23 +2938,11 @@ export default function App() {
 
                     if (isMobileApk) {
                       try {
-                        console.log('[Native Google Sign-In] Initiating native flow...');
-                        const result = await GoogleSignIn.signIn();
-                        const idToken = result.idToken;
-                        if (idToken) {
-                          const credential = GoogleAuthProvider.credential(idToken);
-                          await signInWithCredential(auth, credential);
-                          setShowLoginBottomSheet(false);
-                          const toastEvent = new CustomEvent('show-in-app-notification', {
-                            detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-                          });
-                          window.dispatchEvent(toastEvent);
-                        } else {
-                          throw new Error('No ID token returned from Google Sign-In');
-                        }
+                        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
+                        await Browser.open({ url: authUrl });
                       } catch (err: any) {
-                        console.error('[Native Google Sign-In] Native plugin failed:', err);
-                        setLoginError(`Native Auth Error: ${err?.message || String(err)}`);
+                        console.error('[Native Google Sign-In] Browser open failed:', err);
+                        setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
                       }
                     } else {
                       window.location.href = authUrl;
