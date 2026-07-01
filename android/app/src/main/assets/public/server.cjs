@@ -238,34 +238,10 @@ async function startServer() {
         console.log(`[OAuth Callback] Redirecting Web to: ${webUrl}/?token=[HIDDEN_TOKEN]`);
         res.redirect(`${webUrl}/?token=${customToken}`);
       } else {
-        const appPackage = "in.vedoworld.sumora";
         const appScheme = "in.vedoworld.sumora";
-        const intentUrl = `intent://auth?token=${customToken}#Intent;scheme=${appScheme};package=${appPackage};end;`;
-        const fallbackUrl = `${appScheme}://auth?token=${customToken}`;
-        console.log(`[OAuth Callback] Executing JS redirect for Android: ${intentUrl.replace(customToken, "[HIDDEN_TOKEN]")}`);
-        res.send(`
-          <!DOCTYPE html>
-          <html>
-          <head>
-            <title>Logging in...</title>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>
-              body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background-color: #18181b; color: white; }
-              .loader { border: 4px solid #3f3f46; border-top: 4px solid #ef4444; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin-bottom: 20px; }
-              @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-              a { color: #ef4444; text-decoration: none; font-weight: bold; padding: 10px 20px; border: 1px solid #ef4444; border-radius: 8px; margin-top: 20px; }
-            </style>
-          </head>
-          <body>
-            <div class="loader"></div>
-            <p>Returning to Sumora...</p>
-            <a href="${fallbackUrl}">Click here if not redirected</a>
-            <script>
-              window.location.href = "${intentUrl}";
-            </script>
-          </body>
-          </html>
-        `);
+        const customSchemeUrl = `${appScheme}://auth?token=${customToken}`;
+        console.log(`[OAuth Callback] 302 Redirect to native app: ${customSchemeUrl.replace(customToken, "[HIDDEN_TOKEN]")}`);
+        res.redirect(customSchemeUrl);
       }
     } catch (err) {
       console.error("[OAuth Server Error]", err);
