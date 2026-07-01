@@ -288,13 +288,10 @@ async function startServer() {
       } else {
         // Native app custom scheme
         // Using intent:// scheme to reliably trigger Android deep linking from Chrome Custom Tabs
-        const appPackage = "in.vedoworld.sumora";
         const appScheme = "in.vedoworld.sumora";
+        const customSchemeUrl = `${appScheme}://auth?token=${customToken}`;
         
-        const intentUrl = `intent://auth?token=${customToken}#Intent;scheme=${appScheme};package=${appPackage};end;`;
-        const fallbackUrl = `${appScheme}://auth?token=${customToken}`;
-        
-        console.log(`[OAuth Callback] Executing JS redirect for Android: ${intentUrl.replace(customToken, '[HIDDEN_TOKEN]')}`);
+        console.log(`[OAuth Callback] Executing JS redirect for Android: ${customSchemeUrl.replace(customToken, '[HIDDEN_TOKEN]')}`);
         
         res.send(`
           <!DOCTYPE html>
@@ -312,12 +309,9 @@ async function startServer() {
           <body>
             <div class="loader"></div>
             <p>Returning to Sumora...</p>
-            <a href="${fallbackUrl}">Click here if not redirected</a>
+            <a href="${customSchemeUrl}">Click here if not redirected</a>
             <script>
-              window.location.href = "${intentUrl}";
-              setTimeout(function() {
-                window.location.href = "${fallbackUrl}";
-              }, 2000);
+              window.location.href = "${customSchemeUrl}";
             </script>
           </body>
           </html>
