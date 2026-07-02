@@ -109,196 +109,294 @@ async function startServer() {
     res.json({ status: "ok", stage: process.env.NODE_ENV || "development" });
   });
 
-  // FRONTEND ROUTE FALLBACK FOR OAUTH
-  app.get("/auth/google", (req, res) => {
-    const platform = req.query.platform === 'web' ? 'web' : 'android';
-    res.redirect(`/api/auth/google/login?platform=${platform}`);
-  });
-
-  // GOOGLE OAUTH - SERVER SIDE LOGIN FLOW
-  app.get("/api/auth/google/login", (req, res) => {
-    const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
-    
-    // Determine the base API URL (could be localhost, render, or ai studio)
-    const host = req.headers.host;
-    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const redirectUri = process.env.VITE_API_URL 
-      ? `${process.env.VITE_API_URL.replace(/\/$/, '')}/api/auth/google/callback`
-      : `${protocol}://${host}/api/auth/google/callback`;
-    
-    // Generate PKCE code verifier and challenge
-    const codeVerifier = crypto.randomBytes(32).toString('base64url');
-    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-    
-    // Store code verifier in an HTTP-only cookie
-    res.cookie('pkce_verifier', codeVerifier, {
-      httpOnly: true,
-      secure: true,
-      maxAge: 10 * 60 * 1000, // 10 minutes
-      sameSite: 'lax',
-    });
-
-    const platform = req.query.platform === 'web' ? 'web' : 'android';
-    const state = encodeURIComponent(JSON.stringify({ platform }));
-
-    const scope = "email profile";
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=select_account&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
-    
-    // Debug logging
-    console.log("=== OAUTH LOGIN DEBUG ===");
-    console.log("client_id:", clientId);
-    console.log("redirect_uri:", redirectUri);
-    console.log("response_type: code");
-    console.log("scope:", scope);
-    console.log("COMPLETE URL:", authUrl);
-    console.log("=========================");
-
-    if (req.query.debug === 'true') {
-      return res.json({
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        response_type: 'code',
-        scope: scope,
-        complete_url: authUrl
-      });
-    }
-    
-    res.redirect(authUrl);
-  });
-
-  app.get("/api/auth/google/callback", async (req, res): Promise<any> => {
-    console.log("[OAuth Callback] Headers:", req.headers.cookie);
-    console.log("[OAuth Callback] Parsed cookies:", req.cookies);
-
-    const code = req.query.code as string;
-    if (!code) {
-      return res.status(400).send("No code provided by Google.");
-    }
-    
-    const codeVerifier = req.cookies?.pkce_verifier;
-    if (!codeVerifier) {
-      return res.status(400).send("PKCE verifier cookie not found or expired. Please try logging in again.");
-    }
-    
-    // Clear the verifier cookie
-    res.clearCookie('pkce_verifier', {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'lax',
-    });
-
+  // ==========================================
+  // BREVO EMAIL OTP AUTHENTICATION SYSTEM
+  // ==========================================
+  
+  // Rate limiter for OTP requests (in-memory, mapping email to timestamp)
+  const otpRateLimit = new Map<string, number>();
+  
+  app.post("/api/auth/check-username", async (req, res): Promise<any> => {
+    console.log(`[Auth API] /check-username called with body:`, req.body);
     try {
-      const clientId = process.env.VITE_GOOGLE_CLIENT_ID || "1027856984949-6dblgr9ktjfq6souoi81019vnej3aubk.apps.googleusercontent.com";
-      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-      
-      if (!clientSecret) {
-        return res.status(500).send("GOOGLE_CLIENT_SECRET is missing on the server. Please add it to your environment secrets.");
+      const { username } = req.body;
+      if (!username || !/^[a-z0-9_.]{3,20}$/.test(username)) {
+        console.log(`[Auth API] Username ${username} format invalid`);
+        return res.json({ available: false, error: "Invalid format" });
+      }
+      if (!firebaseAdminApp) {
+        console.error(`[Auth API] Firebase admin not configured`);
+        return res.status(500).json({ error: "Firebase not configured" });
+      }
+      const adminDb = getFirestore(firebaseAdminApp);
+      console.log(`[Auth API] Checking availability of username: ${username}`);
+      const docRef = adminDb.collection("usernames").doc(username);
+      const docSnap = await docRef.get();
+      console.log(`[Auth API] Username ${username} doc exists: ${docSnap.exists}`);
+      return res.json({ available: !docSnap.exists });
+    } catch (e) {
+      console.error(`[Auth API] /check-username Error:`, e);
+      return res.status(500).json({ error: "Server error" });
+    }
+  });
+
+  app.post("/api/auth/request-otp", async (req, res): Promise<any> => {
+    try {
+      const { email } = req.body;
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: "Invalid email address provided." });
       }
 
-      const host = req.headers.host;
-      const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-      const redirectUri = process.env.VITE_API_URL 
-        ? `${process.env.VITE_API_URL.replace(/\/$/, '')}/api/auth/google/callback`
-        : `${protocol}://${host}/api/auth/google/callback`;
+      // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
+      const now = Date.now();
+      const lastRequest = otpRateLimit.get(email);
+      if (lastRequest && now - lastRequest < 60000) {
+        return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
+      }
+      otpRateLimit.set(email, now);
 
-      // 1. Exchange code for tokens (with PKCE verifier)
-      const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      // 2. Generate 6-digit secure OTP
+      const otp = crypto.randomInt(100000, 999999).toString();
+      const expiresAt = new Date(now + 10 * 60 * 1000); // 10 minutes expiry
+
+      // 3. Store OTP in Firestore 'otps' collection securely
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+      const adminDb = getFirestore(firebaseAdminApp);
+      await adminDb.collection("otps").doc(email).set({
+        otp,
+        expiresAt,
+        attempts: 0
+      });
+
+      // 4. Send OTP via Brevo API
+      const brevoApiKey = process.env.BREVO_API_KEY;
+      const fromEmail = process.env.FROM_EMAIL;
+      const fromName = process.env.FROM_NAME || "Sumora";
+
+      if (!brevoApiKey || !fromEmail) {
+        console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
+        return res.json({ success: true, message: "OTP processed (check server logs in dev mode)." });
+      }
+
+      const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: redirectUri,
-          grant_type: "authorization_code",
-          code_verifier: codeVerifier
-        }).toString()
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "api-key": brevoApiKey
+        },
+        body: JSON.stringify({
+          sender: { name: fromName, email: fromEmail },
+          to: [{ email }],
+          subject: "Your Sumora Verification Code",
+          htmlContent: `
+            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+              <h2>Welcome to Sumora</h2>
+              <p>Your verification code is:</p>
+              <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
+              <p>This code will expire in 10 minutes.</p>
+              <p>If you did not request this code, please ignore this email.</p>
+            </div>
+          `
+        })
       });
 
-      const tokenData = await tokenResponse.json();
-      if (!tokenData.access_token || !tokenData.id_token) {
-        console.error("Token Exchange Failed:", tokenData);
-        return res.status(400).send("Failed to exchange code for tokens.");
+      if (!emailResponse.ok) {
+        const errData = await emailResponse.text();
+        console.error("[Brevo] Email send failed:", errData);
+        otpRateLimit.delete(email);
+        return res.status(500).json({ error: "Failed to send OTP email. Please try again." });
       }
 
-      // 2. Fetch user profile from Google using the access token
-      const profileResponse = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` }
-      });
-      const profileData = await profileResponse.json();
-      
-      if (!profileData.email) {
-        return res.status(400).send("Failed to fetch user email from Google.");
+      return res.json({ success: true, message: "OTP sent successfully to your email." });
+    } catch (err: any) {
+      console.error("[OTP Request Error]", err);
+      return res.status(500).json({ error: "Internal server error while requesting OTP." });
+    }
+  });
+
+  app.post("/api/auth/verify-otp", async (req, res): Promise<any> => {
+    try {
+      const { email, otp, isSignup, username, password } = req.body;
+      if (!email || !otp) {
+        return res.status(400).json({ error: "Email and OTP are required." });
       }
 
       if (!firebaseAdminApp) {
-        return res.status(500).send("Firebase Admin is not configured. Cannot generate Custom Token.");
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
       }
 
+      const adminDb = getFirestore(firebaseAdminApp);
       const adminAuth = getAuth(firebaseAdminApp);
+      const otpRef = adminDb.collection("otps").doc(email);
       
-      // 3. Create or Update Firebase User
-      let uid = profileData.id;
-      try {
-        // First, check if a user with this email already exists
-        const existingUser = await adminAuth.getUserByEmail(profileData.email);
-        uid = existingUser.uid; // Use the existing Firebase UID
-        
-        // Optionally update their profile with latest Google data
-        await adminAuth.updateUser(uid, {
-          displayName: profileData.name || existingUser.displayName,
-          photoURL: profileData.picture || existingUser.photoURL,
-        });
-      } catch (err: any) {
-        if (err.code === 'auth/user-not-found') {
-          // User does not exist, safe to create a new one
-          const newUser = await adminAuth.createUser({
-            uid: profileData.id,
-            email: profileData.email,
-            displayName: profileData.name,
-            photoURL: profileData.picture,
-          });
-          uid = newUser.uid;
-        } else {
-          throw err;
-        }
+      const otpDoc = await otpRef.get();
+      if (!otpDoc.exists) {
+        return res.status(400).json({ error: "No pending OTP found for this email. Please request a new one." });
       }
 
-      // 4. Generate a Firebase Custom Token
+      const otpData = otpDoc.data()!;
+      const now = Date.now();
+
+      // Check expiry
+      if (otpData.expiresAt.toMillis() < now) {
+        await otpRef.delete();
+        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+      }
+
+      // Check attempts
+      if (otpData.attempts >= 5) {
+        await otpRef.delete();
+        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+      }
+
+      // Verify OTP
+      if (otpData.otp !== otp) {
+        await otpRef.update({ attempts: otpData.attempts + 1 });
+        return res.status(400).json({ error: "Invalid OTP. Please try again." });
+      }
+
+      let uid;
+      if (isSignup) {
+        if (!username || !password) {
+           return res.status(400).json({ error: "Username and password are required for signup." });
+        }
+        
+        try {
+          await adminAuth.getUserByEmail(email);
+          return res.status(400).json({ error: "Email is already registered. Please log in." });
+        } catch (err: any) {
+          if (err.code === 'auth/user-not-found') {
+            const usernameRef = adminDb.collection("usernames").doc(username);
+            
+            // Check outside transaction for fast fail
+            const usernameSnap = await usernameRef.get();
+            if (usernameSnap.exists) {
+               return res.status(400).json({ error: "Username already taken." });
+            }
+
+            const newUser = await adminAuth.createUser({ email, password });
+            uid = newUser.uid;
+            
+            try {
+              await adminDb.runTransaction(async (t) => {
+                const usernameDoc = await t.get(usernameRef);
+                if (usernameDoc.exists) {
+                   throw new Error("USERNAME_TAKEN");
+                }
+                
+                const userRef = adminDb.collection("users").doc(uid);
+                
+                t.set(usernameRef, { uid });
+                t.set(userRef, {
+                  uid,
+                  email,
+                  username,
+                  displayName: username,
+                  createdAt: FieldValue.serverTimestamp(),
+                  updatedAt: FieldValue.serverTimestamp(),
+                  hasSetCustomUsername: true
+                });
+              });
+            } catch (txnErr: any) {
+               // Rollback Auth User if username reservation fails
+               await adminAuth.deleteUser(uid);
+               return res.status(400).json({ error: "Username already taken." });
+            }
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        return res.status(400).json({ error: "Invalid flow." });
+      }
+
+      // Create Custom Token for Frontend
       const customToken = await adminAuth.createCustomToken(uid);
 
-      // Parse state to determine platform
-      let platform = 'android';
-      if (req.query.state) {
-        try {
-          const stateData = JSON.parse(decodeURIComponent(req.query.state as string));
-          if (stateData && stateData.platform) {
-            platform = stateData.platform;
-          }
-        } catch (e) {
-          console.warn("Failed to parse state:", e);
-        }
-      }
+      // Clean up OTP document (verified)
+      await otpRef.delete();
+      otpRateLimit.delete(email);
 
-      // 5. Redirect back to the appropriate app with the token
-      if (platform === 'web') {
-        const webUrl = process.env.VITE_APP_URL || "https://sumora.vedoworld.in";
-        console.log(`[OAuth Callback] Redirecting Web to: ${webUrl}/?token=[HIDDEN_TOKEN]`);
-        res.redirect(`${webUrl}/?token=${customToken}`);
-      } else {
-        // Native app custom scheme
-        const appScheme = "in.vedoworld.sumora";
-        const customSchemeUrl = `${appScheme}://auth?token=${customToken}`;
-        
-        console.log(`[OAuth Callback] 302 Redirect to native app: ${customSchemeUrl.replace(customToken, '[HIDDEN_TOKEN]')}`);
-        
-        // HTTP 302 redirect is allowed by Chrome because it continues the user-initiated navigation chain
-        res.redirect(customSchemeUrl);
-      }
-
+      return res.json({ success: true, customToken });
     } catch (err: any) {
-      console.error("[OAuth Server Error]", err);
-      res.status(500).send(`Internal Server Error during Google Auth: ${err.message}`);
+      console.error("[OTP Verify Error]", err);
+      return res.status(500).json({ error: "Internal server error while verifying OTP." });
+    }
+  });
+
+  app.post("/api/auth/set-username", async (req, res): Promise<any> => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const idToken = authHeader.split("Bearer ")[1]?.trim();
+      const adminAuth = getAuth(firebaseAdminApp!);
+      const adminDb = getFirestore(firebaseAdminApp!);
+
+      let decodedToken;
+      try {
+        decodedToken = await adminAuth.verifyIdToken(idToken);
+      } catch (e) {
+        return res.status(401).json({ error: "Invalid token" });
+      }
+
+      let { username } = req.body;
+      if (!username || typeof username !== "string") {
+        return res.status(400).json({ error: "Username is required." });
+      }
+
+      username = username.toLowerCase();
+
+      // Validate format
+      if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
+        return res.status(400).json({ error: "Username must be 3-20 characters long and can only contain lowercase letters, numbers, underscores, and dots." });
+      }
+
+      const uid = decodedToken.uid;
+      const userRef = adminDb.collection("users").doc(uid);
+
+      await adminDb.runTransaction(async (transaction) => {
+        const userDoc = await transaction.get(userRef);
+        if (userDoc.exists && userDoc.data()?.username) {
+          throw new Error("ALREADY_SET");
+        }
+
+        // Check uniqueness
+        const existingQuery = await transaction.get(
+          adminDb.collection("users").where("username", "==", username).limit(1)
+        );
+
+        if (!existingQuery.empty) {
+          throw new Error("NOT_UNIQUE");
+        }
+
+        const email = decodedToken.email || "";
+
+        transaction.set(userRef, {
+          uid,
+          email,
+          username,
+          displayName: username,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+      });
+
+      return res.json({ success: true, message: "Username set successfully." });
+    } catch (err: any) {
+      if (err.message === "ALREADY_SET") {
+        return res.status(400).json({ error: "Username has already been set for this account." });
+      }
+      if (err.message === "NOT_UNIQUE") {
+        return res.status(409).json({ error: "This username is already taken." });
+      }
+      console.error("[Set Username Error]", err);
+      return res.status(500).json({ error: "Internal server error." });
     }
   });
 

@@ -149,5 +149,14 @@ service cloud.firestore {
       allow read: if true;
       allow write: if false;
     }
+
+    // 15. Usernames Reservation Collection
+    match /usernames/{username} {
+      // Username Availability Check
+      allow read: if true;
+
+      // Frontend ko Write Permission bilkul nahi
+      allow create, update, delete: if false;
+    }
   }
 }

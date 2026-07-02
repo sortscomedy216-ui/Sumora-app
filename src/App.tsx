@@ -7,6 +7,7 @@ import { Capacitor } from '@capacitor/core';
 import { Pin, User } from './types';
 import { INITIAL_PINS, CATEGORIES } from './data';
 import Splash from './components/Splash';
+import AuthScreen from './components/AuthScreen';
 import PinCard from './components/PinCard';
 import PinDetailModal from './components/PinDetailModal';
 import AddPinModal from './components/AddPinModal';
@@ -184,11 +185,7 @@ export default function App() {
   const [urlHash, setUrlHash] = useState(window.location.hash);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
 
-  // Bottom Sheet state for prompt when not logged in
-  const [showLoginBottomSheet, setShowLoginBottomSheet] = useState(false);
   const [authSheetAction, setAuthSheetAction] = useState<'like' | 'save' | null>(null);
-  const [loginLoading, setLoginLoading] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
   
   // Tracing logs for debugging Android OAuth flow
   const [tracingLogs, setTracingLogs] = useState<string[]>([]);
@@ -286,152 +283,6 @@ export default function App() {
   const handleMouseUp = () => {
     endPulling();
   };
-
-  // Deep link interceptor for Server-Side Google OAuth Login
-  useEffect(() => {
-    const handleDeepLink = async (urlStr: string) => {
-      console.log('[AppUrlOpen] Received deep link:', urlStr);
-      window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `appUrlOpen fired with: ${urlStr}` }));
-      
-      try {
-        let token: string | null = null;
-        
-        try {
-          const parsedUrl = new URL(urlStr);
-          // Check if it's our auth callback (e.g. in.vedoworld.sumora://auth?token=...)
-          if (parsedUrl.searchParams.has('token')) {
-            token = parsedUrl.searchParams.get('token');
-          } else if (parsedUrl.hash.includes('token=')) {
-            const hashParams = new URLSearchParams(parsedUrl.hash.replace('#', '?'));
-            token = hashParams.get('token');
-          }
-        } catch (e) {
-          console.log('[AppUrlOpen] new URL() parsing failed, falling back to regex.');
-        }
-
-        if (!token) {
-          const tokenMatch = urlStr.match(/[?&#]token=([^&#]+)/);
-          token = tokenMatch ? tokenMatch[1] : null;
-        }
-
-        if (token) {
-          console.log('[AppUrlOpen] Token extracted successfully.');
-          window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Token extracted successfully` }));
-          
-          // Lock the OAuth flow state so browserFinished doesn't cancel loading
-          (window as any).isOAuthHandling = true;
-
-          // Fire and forget Browser.close() so it NEVER blocks sign in
-          Browser.close().then(() => {
-            console.log('[AppUrlOpen] Closed browser.');
-            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Browser.close() executed` }));
-          }).catch((e) => {
-            console.log('[AppUrlOpen] Browser close ignored or failed.');
-            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Browser.close() failed/ignored: ${String(e)}` }));
-          });
-
-          try {
-            console.log('[AppUrlOpen] signInWithCustomToken started...');
-            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Calling signInWithCustomToken...` }));
-            setLoginLoading(true);
-            if (auth) {
-              await signInWithCustomToken(auth, token);
-              console.log('[AppUrlOpen] signInWithCustomToken success!');
-              window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `signInWithCustomToken success!` }));
-              setShowLoginBottomSheet(false);
-              setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
-              console.log('[AppUrlOpen] Navigation to Home complete.');
-              const toastEvent = new CustomEvent('show-in-app-notification', {
-                detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-              });
-              window.dispatchEvent(toastEvent);
-              requestPushPermissionAndRegister();
-            }
-          } catch (e) {
-            console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
-            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `signInWithCustomToken failed: ${String(e)}` }));
-            setLoginError('Failed to sign in via Server OAuth flow.');
-          } finally {
-            setLoginLoading(false);
-            (window as any).isOAuthHandling = false;
-            console.log('[AppUrlOpen] Loading finished.');
-            window.dispatchEvent(new Event('oauth-flow-finished'));
-          }
-        } else {
-          console.error('[AppUrlOpen] Token was missing in the parsed URL.');
-          window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Token missing in URL` }));
-        }
-      } catch (err) {
-        console.error('[AppUrlOpen] Failed to process URL:', err);
-        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Failed to process URL: ${String(err)}` }));
-      }
-    };
-
-    // 1. Check for initial launch URL (Cold Start)
-    CapApp.getLaunchUrl().then((launchData) => {
-      if (launchData && launchData.url) {
-        console.log('[AppUrlOpen] Found launch URL on startup:', launchData.url);
-        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `getLaunchUrl found: ${launchData.url}` }));
-        handleDeepLink(launchData.url);
-      }
-    }).catch(err => console.error('[AppUrlOpen] Error getting launch URL:', err));
-
-    // 2. Listen for URLs while app is running (Warm Start)
-    window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Registering appUrlOpen listener` }));
-    const listener = CapApp.addListener('appUrlOpen', async (data) => {
-      handleDeepLink(data.url);
-    });
-    
-    // 3. Register global browserFinished listener ONLY ONCE
-    window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Registering browserFinished listener` }));
-    const browserListener = Browser.addListener('browserFinished', () => {
-      console.log('[Browser] User closed browser');
-      window.dispatchEvent(new CustomEvent('runtime-trace', { detail: 'Global browserFinished event fired' }));
-      if (!(window as any).isOAuthHandling) {
-        window.dispatchEvent(new Event('oauth-browser-closed'));
-      }
-    });
-
-    return () => {
-      listener.then(l => l.remove());
-      browserListener.then(l => l.remove());
-    };
-  }, []);
-
-  // Listen for Browser close to reset loading state
-  useEffect(() => {
-    const handleBrowserClosed = () => {
-      setLoginLoading(false);
-    };
-    window.addEventListener('oauth-browser-closed', handleBrowserClosed);
-    return () => window.removeEventListener('oauth-browser-closed', handleBrowserClosed);
-  }, []);
-
-  // Web fallback interceptor for Server-Side Google OAuth Login (when redirect returns to browser)
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform() || window.location.origin.includes('localhost') || window.location.origin.includes('sumora.vedoworld.in')) {
-      const urlParams = new URLSearchParams(window.location.search);
-      const token = urlParams.get('token');
-      if (token && auth) {
-        console.log('[Web OAuth] Found token in URL, authenticating...');
-        signInWithCustomToken(auth, token).then(() => {
-          setShowLoginBottomSheet(false);
-          setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
-          const toastEvent = new CustomEvent('show-in-app-notification', {
-            detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-          });
-          window.dispatchEvent(toastEvent);
-          requestPushPermissionAndRegister();
-          console.log('[Web OAuth] Authenticated successfully!');
-          // Remove token from URL to avoid leaking or re-triggering
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }).catch((e) => {
-          console.error('[Web OAuth] Failed to sign in:', e);
-          setLoginError('Failed to sign in via Web Server OAuth flow.');
-        });
-      }
-    }
-  }, [auth]);
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -1321,29 +1172,33 @@ export default function App() {
               // Sync/Create User ref in Firestore users/{uid}
               const userRef = doc(db, 'users', firebaseUser.uid);
               const userSnap = await getDoc(userRef);
+              
+              let requiresUsernameSetup = false;
 
               if (!userSnap.exists()) {
                 await setDoc(userRef, {
                   uid: firebaseUser.uid,
-                  name: firebaseUser.displayName || 'Sumora Explorer',
-                  username: firebaseUser.email ? firebaseUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
+                  name: 'Sumora Explorer',
                   email: firebaseUser.email || '',
-                  photoURL: firebaseUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+                  photoURL: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
                   createdAt: serverTimestamp(),
-                  hasSetCustomUsername: false, // Flag to know if they set customized username!
+                  hasSetCustomUsername: false, // Force them to set a username
                   fcmToken: cachedToken,
                   fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null
                 });
                 console.log("[Auth] User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
+                requiresUsernameSetup = true;
               } else {
                 console.log("[Auth] Firestore user verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
                 
-                // Update photo and email if they changed from Google
-                const updates: any = {};
-                if (firebaseUser.photoURL && userSnap.data().photoURL !== firebaseUser.photoURL) {
-                  updates.photoURL = firebaseUser.photoURL;
+                const userData = userSnap.data();
+                if (!userData.username || userData.hasSetCustomUsername === false) {
+                  requiresUsernameSetup = true;
                 }
-                if (firebaseUser.email && userSnap.data().email !== firebaseUser.email) {
+                
+                // Update email if it changed
+                const updates: any = {};
+                if (firebaseUser.email && userData.email !== firebaseUser.email) {
                   updates.email = firebaseUser.email;
                 }
                 
@@ -1355,6 +1210,10 @@ export default function App() {
                   await syncFcmTokenWithUser(firebaseUser.uid);
                   console.log("User FCM Token synced into existing users/{uid} document and fcm_tokens/{token} directly during login/startup.");
                 }
+              }
+
+              if (requiresUsernameSetup) {
+                console.log("Username setup required but modal removed");
               }
 
               // Set up dynamic real-time admin sync
@@ -1441,8 +1300,6 @@ export default function App() {
     }
     
     if (!currentUser) {
-      setAuthSheetAction('save');
-      setShowLoginBottomSheet(true);
       return;
     }
 
@@ -1485,8 +1342,6 @@ export default function App() {
     }
 
     if (!currentUser) {
-      setAuthSheetAction('like');
-      setShowLoginBottomSheet(true);
       return;
     }
 
@@ -2233,6 +2088,10 @@ export default function App() {
     return <SkeletonFeed />;
   }
 
+  if (!currentUser) {
+    return <AuthScreen onLoginSuccess={() => setActiveTab('home')} />;
+  }
+
   return (
     <div 
       className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between overflow-x-hidden"
@@ -2938,116 +2797,7 @@ export default function App() {
         })()}
       </AnimatePresence>
 
-      {/* Login Bottom Sheet Overlay */}
-      <AnimatePresence>
-        {showLoginBottomSheet && (
-          <>
-            {/* Overlay backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowLoginBottomSheet(false)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-xs z-[999] cursor-pointer"
-            />
 
-            {/* Bottom Sheet Modal */}
-            <motion.div
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 220 }}
-              className="fixed bottom-0 left-0 right-0 sm:max-w-md sm:mx-auto bg-zinc-900 border-t border-zinc-800/80 rounded-t-[2.5rem] p-6 z-[1000] pb-10 shadow-3xl text-center font-sans"
-            >
-              {/* Top handle draggable bar */}
-              <div className="w-12 h-1 bg-zinc-700/60 rounded-full mx-auto mb-6 cursor-pointer" onClick={() => setShowLoginBottomSheet(false)} />
-
-              <div className="w-14 h-14 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4 text-red-500">
-                <UserIcon className="w-6 h-6 stroke-[2.5px]" />
-              </div>
-
-              <h3 className="text-xl font-black text-white tracking-tight leading-none mb-2 select-none">
-                Login First
-              </h3>
-              
-              <p className="text-zinc-400 text-xs max-w-xs mx-auto mb-6 leading-relaxed select-none">
-                {authSheetAction === 'like' 
-                  ? 'Please login with your Google account to like and react to people’s creative inspirations.'
-                  : 'Please login with your Google account to save Pins to your curated boards.'}
-              </p>
-
-              {loginError && (
-                <div className="mb-4 text-red-400 text-[10px] font-mono whitespace-pre-wrap bg-zinc-950/80 border border-zinc-800 p-3 rounded-xl text-left max-h-40 overflow-y-auto leading-normal">
-                  {loginError}
-                </div>
-              )}
-
-              {/* Google log in option button */}
-              <button
-                onClick={async () => {
-                  if (!isRealFirebase || !auth) {
-                    setLoginError("Firebase parameters not fully configured.");
-                    return;
-                  }
-                  try {
-                    setLoginLoading(true);
-                    setLoginError(null);
-
-                    const isMobileApk = window.location.origin.includes('capacitor://') || 
-                                        (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
-
-                    const apiUrl = (window.location.origin.includes('localhost') || isMobileApk) ? "https://api.sumora.vedoworld.in" : (import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in");
-                    const platformQuery = isMobileApk ? 'android' : 'web';
-                    const authUrl = `${apiUrl.replace(/\/$/, '')}/api/auth/google/login?platform=${platformQuery}`;
-
-                    if (isMobileApk) {
-                      try {
-                        console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
-                        addTrace(`Calling Browser.open(${authUrl})...`);
-                        
-                        await Browser.open({ url: authUrl });
-                        addTrace('Browser.open() completed');
-                      } catch (err: any) {
-                        console.error('[Native Google Sign-In] Browser open failed:', err);
-                        addTrace(`Browser.open() failed: ${err?.message || String(err)}`);
-                        setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
-                        setLoginLoading(false);
-                      }
-                    } else {
-                      window.location.href = authUrl;
-                    }
-                  } catch (err: any) {
-                    console.error("Error signing in inside bottom sheet:", err);
-                    setLoginError(err?.message || "Failed to sign in with Google.");
-                    setLoginLoading(false);
-                  }
-                  // Do not put setLoginLoading(false) in a finally block here,
-                  // because we want the spinner to persist while the external browser is open
-                  // until either browserFinished or oauth-flow-finished fires.
-                }}
-                disabled={loginLoading}
-                className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl bg-white text-black hover:bg-zinc-100 font-bold text-sm tracking-tight transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 select-none shadow-md"
-              >
-                {/* Google Vector Icon */}
-                <svg className="w-4.5 h-4.5 shrink-0" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v3.92h6.61c-.29 1.5-.1.14-.3 1.5-1.11 2.33-4.14 3.93-7.53 3.93a7.74 7.74 0 0 1-7.74-7.74 7.74 7.74 0 0 1 7.74-7.74c3.42 0 4.67 1.34 6.13 2.7l2.91-2.9C20.67 1.45 16.74 0 12.003 0a12 12 0 1 0 0 24c6.48 0 11.23-4.54 11.74-11.73z"
-                  />
-                </svg>
-                <span>{loginLoading ? "Authorizing..." : "Login with Google"}</span>
-              </button>
-
-              <button
-                onClick={() => setShowLoginBottomSheet(false)}
-                className="text-zinc-500 hover:text-zinc-300 text-[11px] font-bold tracking-tight uppercase mt-5 block mx-auto cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
 
       {/* Tracing Logs UI */}
       {tracingLogs.length > 0 && (
