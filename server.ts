@@ -416,33 +416,35 @@ async function startServer() {
       let userDocSnap;
       let uid;
 
-      // 1. Try to find by email
-      const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
-      if (!usersByEmail.empty) {
-        userDocSnap = usersByEmail.docs[0];
+      if (identifier.includes("@")) {
+        // 1. Try to find by email
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
+        if (!usersByEmail.empty) {
+          userDocSnap = usersByEmail.docs[0];
+        }
       } else {
         // 2. Try to find by username
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier).limit(1).get();
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (!usersByUsername.empty) {
           userDocSnap = usersByUsername.docs[0];
         }
       }
 
       if (!userDocSnap) {
-        return res.status(401).json({ error: "Invalid credentials." });
+        return res.status(404).json({ error: "User not found." });
       }
 
       const userData = userDocSnap.data();
       uid = userData.uid;
 
       if (!userData.passwordHash) {
-         return res.status(401).json({ error: "Invalid login method for this account." });
+         return res.status(401).json({ error: "Incorrect password." });
       }
 
       // Verify password
       const isMatch = await bcrypt.compare(password, userData.passwordHash);
       if (!isMatch) {
-         return res.status(401).json({ error: "Invalid credentials." });
+         return res.status(401).json({ error: "Incorrect password." });
       }
 
       // Update lastLoginAt
@@ -457,6 +459,180 @@ async function startServer() {
     } catch (err: any) {
       console.error("[Login Error]", err);
       return res.status(500).json({ error: "Internal server error during login." });
+    }
+  });
+
+  app.post("/api/auth/forgot-password/request", async (req, res): Promise<any> => {
+    try {
+      const { identifier } = req.body;
+      if (!identifier) {
+        return res.status(400).json({ error: "Email or username is required." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      
+      let userDocSnap;
+      if (identifier.includes("@")) {
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
+        if (!usersByEmail.empty) userDocSnap = usersByEmail.docs[0];
+      } else {
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
+        if (!usersByUsername.empty) userDocSnap = usersByUsername.docs[0];
+      }
+
+      if (!userDocSnap) {
+        return res.status(404).json({ error: "User not found." });
+      }
+
+      const email = userDocSnap.data().email;
+
+      // Rate Limiting
+      const now = Date.now();
+      const lastRequest = otpRateLimit.get(email);
+      if (lastRequest && now - lastRequest < 60000) {
+        return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
+      }
+      otpRateLimit.set(email, now);
+
+      // Generate OTP
+      const otp = crypto.randomInt(100000, 999999).toString();
+      const expiresAt = new Date(now + 10 * 60 * 1000);
+
+      await adminDb.collection("otps").doc(email).set({
+        otp,
+        expiresAt,
+        attempts: 0
+      });
+
+      const stripUnicode = (str: string | undefined) => {
+        if (!str) return "";
+        return str.replace(/[^\x20-\x7E]/g, "").trim();
+      };
+
+      const brevoApiKey = stripUnicode(process.env.BREVO_API_KEY);
+      const fromEmail = stripUnicode(process.env.FROM_EMAIL);
+      const fromName = stripUnicode(process.env.FROM_NAME) || "Sumora";
+      const subject = "Sumora Account Login";
+      const htmlContent = `
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h2>Sumora Account Access</h2>
+          <p>Your one-time login code is:</p>
+          <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
+          <p>This code will expire in 10 minutes.</p>
+          <p>If you did not request this code, please ignore this email.</p>
+        </div>
+      `;
+
+      if (!brevoApiKey || !fromEmail) {
+        console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
+        return res.json({ success: true, message: "OTP processed (check server logs in dev mode)." });
+      }
+
+      const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "api-key": brevoApiKey
+        },
+        body: JSON.stringify({
+          sender: { name: fromName, email: fromEmail },
+          to: [{ email }],
+          subject: subject,
+          htmlContent: htmlContent
+        })
+      });
+
+      if (!emailResponse.ok) {
+        const errData = await emailResponse.text();
+        console.error(`[Brevo API Error] Status: ${emailResponse.status}, Response: ${errData}`);
+        otpRateLimit.delete(email);
+        return res.status(500).json({ error: "Failed to send OTP email." });
+      }
+
+      return res.json({ success: true, message: "Login code sent to your registered email address.", emailHint: email.replace(/(.{2})(.*)(?=@)/, (gp1, gp2, gp3) => {
+        return gp2 + gp3.replace(/./g, '*');
+      }) });
+
+    } catch (err: any) {
+      console.error("[OTP Request Error]:", err);
+      return res.status(500).json({ error: "Internal server error." });
+    }
+  });
+
+  app.post("/api/auth/forgot-password/verify", async (req, res): Promise<any> => {
+    try {
+      const { identifier, otp } = req.body;
+      if (!identifier || !otp) {
+        return res.status(400).json({ error: "Identifier and OTP are required." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
+      
+      let userDocSnap;
+      if (identifier.includes("@")) {
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
+        if (!usersByEmail.empty) userDocSnap = usersByEmail.docs[0];
+      } else {
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
+        if (!usersByUsername.empty) userDocSnap = usersByUsername.docs[0];
+      }
+
+      if (!userDocSnap) {
+        return res.status(404).json({ error: "User not found." });
+      }
+
+      const userData = userDocSnap.data();
+      const email = userData.email;
+      const uid = userData.uid;
+
+      const otpRef = adminDb.collection("otps").doc(email);
+      const otpDoc = await otpRef.get();
+
+      if (!otpDoc.exists) {
+        return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+      }
+
+      const otpData = otpDoc.data()!;
+      const now = Date.now();
+
+      if (otpData.expiresAt.toMillis() < now) {
+        await otpRef.delete();
+        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+      }
+
+      if (otpData.attempts >= 5) {
+        await otpRef.delete();
+        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+      }
+
+      if (otpData.otp !== otp) {
+        await otpRef.update({ attempts: otpData.attempts + 1 });
+        return res.status(400).json({ error: "Invalid OTP. Please try again." });
+      }
+
+      await otpRef.delete();
+
+      // Update lastLoginAt
+      await adminDb.collection("users").doc(uid).update({
+         lastLoginAt: FieldValue.serverTimestamp()
+      });
+
+      const customToken = await adminAuth.createCustomToken(uid);
+      return res.json({ success: true, customToken });
+
+    } catch (err: any) {
+      console.error("[Verify Error]:", err);
+      return res.status(500).json({ error: "Internal server error." });
     }
   });
 

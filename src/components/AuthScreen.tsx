@@ -10,7 +10,7 @@ interface AuthScreenProps {
   onLoginSuccess: () => void;
 }
 
-type AuthMode = 'login' | 'signup_username' | 'signup_password' | 'signup_email' | 'signup_otp';
+type AuthMode = 'login' | 'signup_username' | 'signup_password' | 'signup_email' | 'signup_otp' | 'forgot_password_request' | 'forgot_password_verify';
 
 export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('login');
@@ -27,6 +27,9 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
   const [signupPassword, setSignupPassword] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupOtp, setSignupOtp] = useState('');
+  const [forgotPasswordIdentifier, setForgotPasswordIdentifier] = useState('');
+  const [forgotPasswordOtp, setForgotPasswordOtp] = useState('');
+  const [forgotPasswordHint, setForgotPasswordHint] = useState('');
 
   // Username validation state
   const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
@@ -197,6 +200,67 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
     }
   };
 
+  const handleForgotPasswordRequest = async () => {
+    if (!forgotPasswordIdentifier) {
+      setError("Please enter your email or username.");
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/forgot-password/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: forgotPasswordIdentifier })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to request reset code');
+      }
+      
+      setForgotPasswordHint(data.emailHint || '');
+      setMode('forgot_password_verify');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPasswordVerify = async () => {
+    if (!forgotPasswordOtp || forgotPasswordOtp.length !== 6) {
+      setError("Please enter a valid 6-digit code.");
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/forgot-password/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: forgotPasswordIdentifier,
+          otp: forgotPasswordOtp
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to verify code');
+      }
+
+      if (data.customToken) {
+        await signInWithCustomToken(auth, data.customToken);
+        onLoginSuccess();
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const [showPassword, setShowPassword] = useState(false);
 
   // Render helpers
@@ -253,7 +317,10 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
                 </button>
 
                 <div className="flex justify-center mt-4">
-                  <button className="text-zinc-300 text-sm font-semibold hover:text-white">
+                  <button 
+                    onClick={() => { setError(null); setMode('forgot_password_request'); }}
+                    className="text-zinc-300 text-sm font-semibold hover:text-white"
+                  >
                     Forgot password?
                   </button>
                 </div>
@@ -475,6 +542,72 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
                   I didn't get the code
                 </button>
               </div>
+            </div>
+          </motion.div>
+        )}
+
+        {mode === 'forgot_password_request' && (
+          <motion.div
+            key="forgot_password_request"
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            className="flex-1 flex flex-col h-full bg-[#121212]"
+          >
+            {renderHeader('Account recovery', () => { setError(null); setMode('login'); })}
+            <div className="flex-1 px-6 pt-4">
+              <h2 className="text-2xl font-bold mb-2">Find your account</h2>
+              <p className="text-zinc-400 text-sm mb-6">Enter your username or email address.</p>
+              <input
+                type="text"
+                value={forgotPasswordIdentifier}
+                onChange={(e) => { setForgotPasswordIdentifier(e.target.value); setError(null); }}
+                placeholder="Username or email"
+                className="w-full bg-black border border-zinc-800 rounded-xl px-4 py-4 text-white text-lg placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition-colors"
+                autoFocus
+              />
+              {error && <p className="text-red-500 text-sm mt-3">{error}</p>}
+              <button
+                onClick={handleForgotPasswordRequest}
+                disabled={loading || !forgotPasswordIdentifier}
+                className="w-full bg-[#dc2626] hover:bg-red-700 text-white font-bold py-3.5 rounded-full transition-colors disabled:opacity-50 mt-6"
+              >
+                {loading ? 'Sending code...' : 'Next'}
+              </button>
+            </div>
+          </motion.div>
+        )}
+
+        {mode === 'forgot_password_verify' && (
+          <motion.div
+            key="forgot_password_verify"
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            className="flex-1 flex flex-col h-full bg-[#121212]"
+          >
+            {renderHeader('Enter code', () => { setError(null); setMode('forgot_password_request'); })}
+            <div className="flex-1 px-6 pt-4">
+              <h2 className="text-2xl font-bold mb-2">Check your email</h2>
+              <p className="text-zinc-400 text-sm mb-6">
+                Enter the 6-digit code we sent to your email <span className="font-bold text-white">{forgotPasswordHint}</span>.
+              </p>
+              <input
+                type="text"
+                value={forgotPasswordOtp}
+                onChange={(e) => { setForgotPasswordOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(null); }}
+                placeholder="Confirmation code"
+                className="w-full bg-black border border-zinc-800 rounded-xl px-4 py-4 text-white text-xl tracking-[0.2em] font-mono placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition-colors"
+                autoFocus
+              />
+              {error && <p className="text-red-500 text-sm mt-3">{error}</p>}
+              <button
+                onClick={handleForgotPasswordVerify}
+                disabled={loading || forgotPasswordOtp.length !== 6}
+                className="w-full bg-[#dc2626] hover:bg-red-700 text-white font-bold py-3.5 rounded-full transition-colors disabled:opacity-50 mt-6"
+              >
+                {loading ? 'Verifying...' : 'Log in'}
+              </button>
             </div>
           </motion.div>
         )}
