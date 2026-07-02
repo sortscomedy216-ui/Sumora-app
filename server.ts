@@ -197,10 +197,34 @@ async function startServer() {
       }
       const adminDb = getFirestore(firebaseAdminApp);
 
+      const { password } = req.body;
       if (isSignup) {
          const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
          if (!existingEmail.empty) {
+            const userData = existingEmail.docs[0].data();
+            if (userData.passwordHash && password) {
+               const bcrypt = require('bcryptjs');
+               const isMatch = await bcrypt.compare(password, userData.passwordHash);
+               if (isMatch) {
+                  const adminAuth = getAuth(firebaseAdminApp);
+                  const customToken = await adminAuth.createCustomToken(userData.uid);
+                  return res.json({ success: true, customToken });
+               } else {
+                  return res.status(400).json({ error: "This email is already registered with a different password. Please log in instead." });
+               }
+            }
             return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+         }
+         
+         try {
+            const adminAuth = getAuth(firebaseAdminApp);
+            await adminAuth.getUserByEmail(email);
+            // If we get here, user exists in Auth but not Firestore
+            return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+         } catch (e) {
+            if (e.code !== 'auth/user-not-found') {
+               console.error("Auth check error:", e);
+            }
          }
       }
 

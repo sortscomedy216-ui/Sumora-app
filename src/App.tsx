@@ -1115,6 +1115,7 @@ export default function App() {
   useEffect(() => {
     let unsubscribeLikes: (() => void) | undefined;
     let unsubscribeSaves: (() => void) | undefined;
+    let unsubscribeUploads: (() => void) | undefined;
 
     if (isRealFirebase && db && currentUser) {
       // Subscribe to likes
@@ -1138,9 +1139,30 @@ export default function App() {
         const savesList = snapshot.docs.map(docSnap => docSnap.data().postId).filter(Boolean);
         setSavedPinIds(savesList);
         localStorage.setItem('sumora_saved_pin_ids', JSON.stringify(savesList));
+        
+        // Write the collection back to the users collection as requested
+        try {
+          const userRef = doc(db, 'users', currentUser.uid);
+          updateDoc(userRef, { savedCollection: savesList }).catch(() => {});
+        } catch (e) {
+          // ignore
+        }
       }, (error) => {
         console.error("Error subscribing to user saved posts:", error);
       });
+      
+      // Subscribe to user's uploaded pins to write them to the users collection
+      const qUploads = query(collection(db, 'upload_queue'), where('uid', '==', currentUser.uid));
+      unsubscribeUploads = onSnapshot(qUploads, (snapshot) => {
+        const uploadsList = snapshot.docs.map(docSnap => docSnap.id);
+        try {
+          const userRef = doc(db, 'users', currentUser.uid);
+          updateDoc(userRef, { myUploadsCollection: uploadsList }).catch(() => {});
+        } catch (e) {
+          // ignore
+        }
+      }, (error) => {});
+      
     } else {
       // Reset if logged out
       setUserLikes({});
@@ -1149,6 +1171,7 @@ export default function App() {
     return () => {
       if (unsubscribeLikes) unsubscribeLikes();
       if (unsubscribeSaves) unsubscribeSaves();
+      if (unsubscribeUploads) unsubscribeUploads();
     };
   }, [currentUser, isRealFirebase, db]);
 
@@ -1179,10 +1202,39 @@ export default function App() {
               let requiresUsernameSetup = false;
 
               if (!userSnap.exists()) {
-                console.error("[Auth] Fatal Error: User document not found in Firestore. This should have been created by the backend.");
-                // We cannot fix this here according to rules, so we just sign out
-                await auth.signOut();
-                return;
+                console.warn("[Auth] User document not found in Firestore. Recreating it to restore user collection data...");
+                // Recreate the missing user document
+                const defaultUsername = firebaseUser.displayName ? firebaseUser.displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '') + Math.floor(Math.random() * 1000) : "user_" + Math.floor(Math.random() * 100000);
+                
+                const newUserDoc = {
+                  uid: firebaseUser.uid,
+                  username: defaultUsername,
+                  email: firebaseUser.email,
+                  emailVerified: firebaseUser.emailVerified || true,
+                  displayName: firebaseUser.displayName || defaultUsername,
+                  photoURL: firebaseUser.photoURL || "",
+                  bio: "",
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                  lastLoginAt: serverTimestamp(),
+                  accountStatus: "active",
+                  role: "user",
+                  hasSetCustomUsername: true,
+                  fcmToken: cachedToken || null,
+                  fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null,
+                  loginProvider: "restored"
+                };
+                
+                await setDoc(userRef, newUserDoc);
+                console.log("[Auth] Restored user document in users collection.");
+                
+                // Set username mapping just in case
+                const usernameRef = doc(db, 'usernames', defaultUsername);
+                await setDoc(usernameRef, { uid: firebaseUser.uid }, { merge: true });
+                
+                if (cachedToken) {
+                  await syncFcmTokenWithUser(firebaseUser.uid);
+                }
               } else {
                 console.log("[Auth] Firestore user verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
                 

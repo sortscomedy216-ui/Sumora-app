@@ -137,7 +137,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
       const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/request-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: signupEmail, isSignup: true })
+        body: JSON.stringify({ email: signupEmail, isSignup: true, password: signupPassword })
       });
       
       const contentType = response.headers.get("content-type");
@@ -151,6 +151,14 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
         if (data.details) errMessage += ` | Details: ${data.details}`;
         if (data.stack) errMessage += ` | Stack: ${data.stack}`;
         throw new Error(errMessage);
+      }
+      
+      if (data.customToken) {
+        const { signInWithCustomToken } = await import('firebase/auth');
+        const { auth } = await import('../firebase');
+        await signInWithCustomToken(auth, data.customToken);
+        onLoginSuccess();
+        return;
       }
       
       setMode('signup_otp');
