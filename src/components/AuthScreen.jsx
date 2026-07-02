@@ -90,7 +90,7 @@ export default function AuthScreen({ onLoginSuccess }) {
       }
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err) {
       console.error("[handleLogin] Exception Occurred. Stack Trace:\n", err.stack || err);
@@ -131,7 +131,7 @@ export default function AuthScreen({ onLoginSuccess }) {
         const { signInWithCustomToken: signInWithCustomToken2 } = await import("/node_modules/.vite/deps/firebase_auth.js?v=3d7a9198");
         const { auth: auth2 } = await import("/src/firebase.ts");
         await signInWithCustomToken2(auth2, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
         return;
       }
       setMode("signup_otp");
@@ -168,7 +168,7 @@ export default function AuthScreen({ onLoginSuccess }) {
       if (!response.ok) throw new Error(data.error || "Failed to verify OTP");
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err) {
       setError(err.message);
@@ -223,7 +223,7 @@ export default function AuthScreen({ onLoginSuccess }) {
       }
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err) {
       setError(err.message);

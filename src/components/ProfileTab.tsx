@@ -29,6 +29,8 @@ function getSimulatedFileSize(id: string): string {
 
 interface ProfileTabProps {
   currentUser: User | null;
+  autoOpenAdmin?: boolean;
+  setAutoOpenAdmin?: (val: boolean) => void;
   onLogin: (user: User) => void;
   onLogout: () => void;
   savedPinIds: string[];
@@ -48,6 +50,8 @@ interface ProfileTabProps {
 
 export default function ProfileTab({
   currentUser,
+  autoOpenAdmin,
+  setAutoOpenAdmin,
   onLogin,
   onLogout,
   savedPinIds,
@@ -72,6 +76,13 @@ export default function ProfileTab({
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminNotification, setAdminNotification] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (autoOpenAdmin && currentUser?.isAdmin) {
+      setShowAdminPanel(true);
+      if (setAutoOpenAdmin) setAutoOpenAdmin(false);
+    }
+  }, [autoOpenAdmin, currentUser?.isAdmin, setAutoOpenAdmin]);
 
   // Production FCM Admin Console states
   const [pushTitle, setPushTitle] = useState('');

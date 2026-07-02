@@ -126,6 +126,7 @@ export default function App() {
     }
     return 'home';
   });
+  const [autoOpenAdmin, setAutoOpenAdmin] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -2058,7 +2059,14 @@ export default function App() {
   }
 
   if (!currentUser) {
-    return <AuthScreen onLoginSuccess={() => setActiveTab('home')} />;
+    return <AuthScreen onLoginSuccess={(data) => {
+      if (data?.isAdmin) {
+        setAutoOpenAdmin(true);
+        setActiveTab('profile');
+      } else {
+        setActiveTab('home');
+      }
+    }} />;
   }
 
   if (isInitiallyLoading) {
@@ -2329,6 +2337,8 @@ export default function App() {
             >
               <ProfileTab
                 currentUser={currentUser}
+                autoOpenAdmin={autoOpenAdmin}
+                setAutoOpenAdmin={setAutoOpenAdmin}
                 onLogin={handleLoginUser}
                 onLogout={handleLogoutUser}
                 savedPinIds={savedPinIds}
@@ -2589,12 +2599,12 @@ export default function App() {
                     id: inAppToast.postId,
                     title: inAppToast.title,
                     description: inAppToast.message,
-                    imageUrl: inAppToast.imageUrl || "/logo.svg",
-                    thumbnailUrl: inAppToast.imageUrl || "/logo.svg",
+                    imageUrl: inAppToast.imageUrl || "/logo.png",
+                    thumbnailUrl: inAppToast.imageUrl || "/logo.png",
                     category: "General",
                     aspectRatio: "aspect-[2/3]",
                     tags: [],
-                    author: { name: "Broadcaster", avatar: "/logo.svg" },
+                    author: { name: "Broadcaster", avatar: "/logo.png" },
                     likesCount: 0,
                     comments: [],
                     createdAt: new Date().toISOString()
