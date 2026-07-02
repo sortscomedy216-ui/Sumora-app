@@ -171,9 +171,10 @@ async function startServer() {
       });
 
       // 4. Send OTP via Brevo API
-      const brevoApiKey = process.env.BREVO_API_KEY;
-      const fromEmail = process.env.FROM_EMAIL;
-      const fromName = process.env.FROM_NAME || "Sumora";
+      // Strip invisible unicode characters like U+200E (Left-to-Right Mark) that might get copied by mistake
+      const brevoApiKey = process.env.BREVO_API_KEY?.replace(/[^\x20-\x7E]/g, '').trim();
+      const fromEmail = process.env.FROM_EMAIL?.replace(/[^\x20-\x7E]/g, '').trim();
+      const fromName = process.env.FROM_NAME?.replace(/[\u200B-\u200D\uFEFF\u200E\u200F]/g, '').trim() || "Sumora";
       
       console.log(`[OTP Request] Preparing to send OTP via Brevo...`);
       console.log(`[OTP Request] BREVO_API_KEY Loaded: ${!!brevoApiKey}`);
