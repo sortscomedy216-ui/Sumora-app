@@ -867,256 +867,246 @@ async function startServer() {
     }
   });
 
-  // PRODUCTION SECURE ENDPOINT TO SEND PUSH NOTIFICATIONS
-  app.post("/api/send-notification", async (req, res): Promise<any> => {
-    const { title, message, imageUrl, postId } = req.body;
 
-    if (!title || !message) {
-      return res.status(400).json({ error: "Notification title and message are required." });
-    }
-
-    // 1. Extract Bearer Token
+  // Middleware to verify admin access
+  const verifyAdmin = async (req: any, res: any, next: any) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return res.status(401).json({ error: "Missing or malformed Authorization header." });
     }
-
     const idToken = authHeader.split("Bearer ")[1]?.trim();
     if (!idToken) {
       return res.status(401).json({ error: "Invalid Authorization Bearer Token representation." });
     }
-
     if (!firebaseAdminApp) {
-      return res.status(500).json({ error: "Firebase Admin is not configured on this container host." });
+      return res.status(500).json({ error: "Firebase Admin is not configured." });
     }
-
     try {
       const adminAuth = getAuth(firebaseAdminApp);
       const adminDb = getFirestore(firebaseAdminApp);
-      const adminMessaging = getMessaging(firebaseAdminApp);
-
-      let uid = "";
-      let email = "";
-      let isAdmin = false;
-
-      // 2. Decode the ID Token securely with verifyIdToken only
-      try {
-        const decodedToken = await adminAuth.verifyIdToken(idToken);
-        uid = decodedToken.uid;
-        email = decodedToken.email || "";
-        console.log(`[Admin Push API] verifyIdToken success for UID: ${uid}, Email: ${email}`);
-      } catch (verifyErr: any) {
-        console.error("[Admin Push API] verifyIdToken failed. Token is invalid, expired, or revoked:", verifyErr?.message);
-        return res.status(401).json({ error: "Authentication failed: ID Token is invalid or expired." });
+      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const uid = decodedToken.uid;
+      
+      const adminDocRef = adminDb.collection("admins").doc(uid);
+      const adminDocSnap = await adminDocRef.get();
+      if (!adminDocSnap.exists) {
+        return res.status(403).json({ error: "Forbidden: Not an admin." });
       }
-
-      if (!uid) {
-        return res.status(401).json({ error: "Authentication failed: Invalid token payload." });
+      
+      const adminData = adminDocSnap.data();
+      if (adminData?.role !== "admin" || adminData?.isActive !== true) {
+        return res.status(403).json({ error: "Forbidden: Admin access disabled or revoked." });
       }
+      
+      req.user = decodedToken;
+      req.adminData = adminData;
+      next();
+    } catch (err: any) {
+      console.error("[Verify Admin] Error:", err?.message);
+      return res.status(401).json({ error: "Authentication failed: ID Token is invalid or expired." });
+    }
+  };
 
-      // 3. SECURE ROLE AUDIT: Check if this user resides in Firestore 'admins/{uid}'
-      try {
-        const adminDocRef = adminDb.collection("admins").doc(uid);
-        const adminDocSnap = await adminDocRef.get();
-        if (adminDocSnap.exists && adminDocSnap.data()?.role === "admin") {
-          isAdmin = true;
-        }
-      } catch (dbErr: any) {
-        console.error("[Admin Push API] Firestore admin role verification database query failed:", dbErr?.message);
-        return res.status(500).json({ error: "Authorization check failed. Firestore query error." });
-      }
+  app.post("/api/auth/verify-admin", verifyAdmin, (req: any, res: any) => {
+    res.json({ isAdmin: true, isSuperAdmin: req.adminData?.isSuperAdmin === true });
+  });
 
-      if (!isAdmin) {
-        console.warn(`[Forbidden Access] User (UID: ${uid}, Email: ${email}) attempted to access administrative push console without role credentials.`);
-        return res.status(403).json({ error: "Forbidden: Administrative credentials required." });
-      }
-
-      console.log(`[Admin Push API] Admin credentials confirmed for user: ${email || uid}`);
-
-      // 3.5 Persist notification to Firestore 'notifications' collection for live syncing (Web + Foreground APK)
-      try {
-        await adminDb.collection("notifications").add({
-          title: String(title).trim(),
-          message: String(message).trim(),
-          imageUrl: imageUrl ? String(imageUrl).trim() : null,
-          postId: postId ? String(postId).trim() : null,
-          createdAt: FieldValue.serverTimestamp()
-        });
-        console.log(`[Admin Push API] Successfully persisted notification document in 'notifications' for live syncing.`);
-      } catch (saveErr: any) {
-        console.warn(`[Admin Push API] Non-fatal notification document write warning:`, saveErr?.message);
-      }
-
-      // 4. Query all active FCM Tokens from both 'users' and 'fcm_tokens' collections
+  // PRODUCTION SECURE ENDPOINT TO SEND PUSH NOTIFICATIONS
+  app.post("/api/send-notification", verifyAdmin, async (req: any, res: any): Promise<any> => {
+    const { title, message, imageUrl, postId } = req.body;
+    if (!title || !message) {
+      return res.status(400).json({ error: "Notification title and message are required." });
+    }
+    const adminDb = getFirestore(firebaseAdminApp!);
+    const adminMessaging = getMessaging(firebaseAdminApp!);
+    
+    try {
+      await adminDb.collection("notifications").add({
+        title: String(title).trim(),
+        message: String(message).trim(),
+        imageUrl: imageUrl ? String(imageUrl).trim() : null,
+        postId: postId ? String(postId).trim() : null,
+        createdAt: FieldValue.serverTimestamp()
+      });
       const activeTokens: string[] = [];
-
-      try {
-        const usersSnapshot = await adminDb.collection("users").get();
-        usersSnapshot.forEach((docSnap) => {
-          const userData = docSnap.data();
-          if (userData && userData.fcmToken) {
-            const token = String(userData.fcmToken).trim();
-            if (token !== "") {
-              activeTokens.push(token);
-            }
-          }
-        });
-      } catch (err: any) {
-        console.warn("[Admin Push API] Non-fatal users collection query warning:", err?.message);
-      }
-
-      try {
-        const tokensSnapshot = await adminDb.collection("fcm_tokens").get();
-        tokensSnapshot.forEach((docSnap) => {
-          const tokenData = docSnap.data();
-          if (tokenData && tokenData.token) {
-            const token = String(tokenData.token).trim();
-            if (token !== "") {
-              activeTokens.push(token);
-            }
-          }
-        });
-      } catch (err: any) {
-        console.warn("[Admin Push API] Non-fatal fcm_tokens collection query warning:", err?.message);
-      }
-
-      // Avoid duplicate targets to optimize delivery rates
-      const uniqueTokens = [...new Set(activeTokens)];
-
-      if (uniqueTokens.length === 0) {
-        const simulatedCount = 12;
-        const isConfigured = !!process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-        let infoMessage = "";
-        
-        if (!isConfigured) {
-          infoMessage = `Sandbox Mode: To send real push notifications from this AI Studio preview, you must add your Firebase Service Account JSON Key to the environment variables. Otherwise, the preview server cannot query active devices or authorize FCM send requests for project 'vedo-6afb8'. Simulated broadcast dispatched to ${simulatedCount} virtual test devices.`;
-        } else {
-          infoMessage = `Zero live registered device FCM tokens were located in your Firestore collections ('users' or 'fcm_tokens'). Broadcast simulated on ${simulatedCount} test subscribers. Please make sure your mobile device has opened the app and registered its FCM push token in the Firestore database!`;
+      const usersSnapshot = await adminDb.collection("users").get();
+      usersSnapshot.forEach((docSnap) => {
+        const userData = docSnap.data();
+        if (userData && userData.fcmToken) {
+          activeTokens.push(String(userData.fcmToken).trim());
         }
-
-        console.log(`[Admin Push API] ${isConfigured ? "Zero live tokens found in database." : "Service Account Key missing (unconfigured)."} Returning simulated broadcast report.`);
-        
-        return res.json({
-          success: true,
-          message: infoMessage,
-          sentCount: simulatedCount,
-          totalCount: simulatedCount,
-          simulated: true,
-          isConfigured
-        });
-      }
-
-      console.log(`[Admin Push API] Commencing multicast broadcast distribution to ${uniqueTokens.length} active devices.`);
-
-      // 5. Partition recipients and deliver via Multicast FCM
-      const multicastResults = {
-        successCount: 0,
-        failureCount: 0,
-        unregisteredTokens: [] as string[]
-      };
-
-      // FCM Multicast allows up to 500 tokens per batch request
+      });
+      const tokensSnapshot = await adminDb.collection("fcm_tokens").get();
+      tokensSnapshot.forEach((docSnap) => {
+        const tokenData = docSnap.data();
+        if (tokenData && tokenData.token) {
+          activeTokens.push(String(tokenData.token).trim());
+        }
+      });
+      const uniqueTokens = [...new Set(activeTokens.filter(t => t.length > 10))];
+      if (uniqueTokens.length === 0) return res.json({ success: true, message: "Stored locally, but no valid FCM tokens found to deliver to." });
+      let successCount = 0;
+      let failureCount = 0;
       const batchSize = 500;
       for (let i = 0; i < uniqueTokens.length; i += batchSize) {
         const tokenBatch = uniqueTokens.slice(i, i + batchSize);
-
-        try {
-          const response = await adminMessaging.sendEachForMulticast({
-            tokens: tokenBatch,
-            notification: {
-              title: String(title).trim(),
-              body: String(message).trim(),
-              imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
-            },
-            data: {
-              postId: postId ? String(postId).trim() : "",
-            },
-            android: {
-              priority: "high",
-              notification: {
-                sound: "default",
-                icon: "ic_launcher",
-                channelId: "fcm_default_channel",
-                imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
-                clickAction: "FCM_PLUGIN_ACTIVITY"
-              }
-            },
-            apns: {
-              payload: {
-                aps: {
-                  badge: 1,
-                  sound: "default",
-                  alert: {
-                    title: String(title).trim(),
-                    body: String(message).trim()
-                  }
-                }
-              }
-            }
-          });
-
-          multicastResults.successCount += response.successCount;
-          multicastResults.failureCount += response.failureCount;
-
-          // Prune / clean inactive or invalid tokens from Firestore if they failed permanently
-          response.responses.forEach((resp, index) => {
-            if (!resp.success && resp.error) {
-              const code = resp.error.code;
-              // Token is no longer registered or has been revoked
-              if (
-                code === "messaging/invalid-registration-token" ||
-                code === "messaging/registration-token-not-registered"
-              ) {
-                const deadToken = tokenBatch[index];
-                if (deadToken) {
-                  multicastResults.unregisteredTokens.push(deadToken);
-                }
-              }
-            }
-          });
-
-        } catch (batchErr: any) {
-          console.error(`[Admin Push API] Critical batch transmission failure:`, batchErr?.message);
-        }
-      }
-
-      // 6. ASYNC CLEANUP: Delete invalid/unregistered tokens from 'users' and 'fcm_tokens' collections to prevent future overhead
-      if (multicastResults.unregisteredTokens.length > 0) {
-        console.log(`[Admin Push API] Pruning ${multicastResults.unregisteredTokens.length} stale FCM tokens from Firestore...`);
-        // Limit query batch lookups or iterate over them safely
-        for (const deadToken of multicastResults.unregisteredTokens) {
-          try {
-            // Unlink from users collection
-            const querySnap = await adminDb
-              .collection("users")
-              .where("fcmToken", "==", deadToken)
-              .get();
-            
-            for (const docSnap of querySnap.docs) {
-              await docSnap.ref.update({
-                fcmToken: FieldValue.delete(),
-                fcmTokenUpdatedAt: FieldValue.serverTimestamp()
-              });
-            }
-
-            // Delete from fcm_tokens collection directly
-            await adminDb.collection("fcm_tokens").doc(deadToken).delete();
-          } catch (cleanErr: any) {
-            console.warn(`[Admin Push API] Failed to prune token (non-fatal):`, cleanErr?.message);
+        const response = await adminMessaging.sendEachForMulticast({
+          tokens: tokenBatch,
+          notification: {
+            title: String(title).trim(),
+            body: String(message).trim(),
+            imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
+          },
+          data: {
+            postId: postId ? String(postId).trim() : "",
+            click_action: "FLUTTER_NOTIFICATION_CLICK"
           }
+        });
+        successCount += response.successCount;
+        failureCount += response.failureCount;
+        const failedTokens = response.responses.map((resp, idx) => (!resp.success ? tokenBatch[idx] : null)).filter(Boolean);
+        if (failedTokens.length > 0) {
+           for (const deadToken of failedTokens) {
+             const querySnap = await adminDb.collection("users").where("fcmToken", "==", deadToken).get();
+             for (const docSnap of querySnap.docs) {
+               await adminDb.collection("users").doc(docSnap.id).update({ fcmToken: null });
+             }
+             await adminDb.collection("fcm_tokens").doc(deadToken as string).delete();
+           }
         }
       }
+      return res.json({ success: true, successCount, failureCount, totalTokensAttempted: uniqueTokens.length });
+    } catch (e: any) {
+      return res.status(500).json({ error: "FCM Multicast delivery failed.", details: e.message });
+    }
+  });
 
-      return res.json({
-        success: true,
-        message: `Successfully broadcasted push alerts. Delivered: ${multicastResults.successCount}, Failed: ${multicastResults.failureCount}.`,
-        sentCount: multicastResults.successCount,
-        totalCount: uniqueTokens.length
+
+  app.post("/api/admin/approve-upload", verifyAdmin, async (req: any, res: any) => {
+    try {
+      const { uploadId } = req.body;
+      const adminDb = getFirestore(firebaseAdminApp!);
+      
+      const uploadRef = adminDb.collection("upload_queue").doc(uploadId);
+      const uploadSnap = await uploadRef.get();
+      if (!uploadSnap.exists) return res.status(404).json({ error: "Upload not found" });
+      
+      const upload = uploadSnap.data()!;
+      
+      const newPostData = {
+        imageUrl: upload.imageUrl || '',
+        thumbnailUrl: upload.thumbnailUrl || upload.imageUrl || '',
+        title: upload.title || 'Untitled Post',
+        caption: upload.description || upload.caption || '',
+        category: upload.category || 'All',
+        tags: upload.tags || [],
+        likesCount: 0,
+        comments: [],
+        aspectRatio: upload.aspectRatio || 'aspect-[3/4]',
+        moderationStatus: 'safe',
+        createdAt: FieldValue.serverTimestamp(),
+        author: {
+          name: upload.authorName || (upload.author && upload.author.name) || 'Sumora Creator',
+          avatar: (upload.author && upload.author.avatar) || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          uid: upload.uid || (upload.author && upload.author.uid) || ''
+        }
+      };
+
+      await adminDb.runTransaction(async (transaction) => {
+        const postsRef = adminDb.collection("posts").doc();
+        transaction.set(postsRef, newPostData);
+        transaction.delete(uploadRef);
       });
 
-    } catch (err: any) {
-      console.error("[Admin Push API] Unhandled exception:", err?.message);
-      return res.status(500).json({ error: "FCM Multicast delivery failed.", details: err?.message });
+      return res.json({ success: true });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admin/reject-upload", verifyAdmin, async (req: any, res: any) => {
+    try {
+      const { uploadId } = req.body;
+      const adminDb = getFirestore(firebaseAdminApp!);
+      await adminDb.collection("upload_queue").doc(uploadId).delete();
+      return res.json({ success: true });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admin/delete-pin", verifyAdmin, async (req: any, res: any) => {
+    try {
+      const { pinId } = req.body;
+      const adminDb = getFirestore(firebaseAdminApp!);
+      await adminDb.collection("posts").doc(pinId).delete();
+      await adminDb.collection("deleted_pins").doc(pinId).set({
+        deletedAt: FieldValue.serverTimestamp(),
+        deletedBy: req.user.uid
+      });
+      return res.json({ success: true });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admin/create-pin", verifyAdmin, async (req: any, res: any) => {
+    try {
+      const { newPin } = req.body;
+      const adminDb = getFirestore(firebaseAdminApp!);
+      
+      if (newPin.category && newPin.category !== 'All') {
+        const categoryId = newPin.category.trim();
+        const categoryRef = adminDb.collection("categories").doc(categoryId);
+        const catSnap = await categoryRef.get();
+        if (!catSnap.exists) {
+          await categoryRef.set({ name: categoryId, createdAt: FieldValue.serverTimestamp() });
+        }
+      }
+
+      const postData = {
+        imageUrl: newPin.imageUrl || '',
+        thumbnailUrl: newPin.thumbnailUrl || newPin.imageUrl || '',
+        title: newPin.title || 'Untitled Post',
+        caption: newPin.description || '',
+        category: newPin.category || 'All',
+        tags: newPin.tags || [],
+        author: {
+          name: newPin.author?.name || 'Sumora Creator',
+          avatar: newPin.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          email: newPin.author?.email || ''
+        },
+        likesCount: 0,
+        comments: [],
+        aspectRatio: newPin.aspectRatio || 'aspect-[3/4]',
+        moderationStatus: 'safe',
+        createdAt: FieldValue.serverTimestamp()
+      };
+
+      const docRef = await adminDb.collection("posts").add(postData);
+      return res.json({ success: true, id: docRef.id });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admin/delete-user", verifyAdmin, async (req: any, res: any) => {
+    try {
+      const { uid } = req.body;
+      if (req.adminData?.isSuperAdmin !== true) {
+        return res.status(403).json({ error: "Forbidden: Super Admin only." });
+      }
+      
+      const adminAuth = getAuth(firebaseAdminApp!);
+      const adminDb = getFirestore(firebaseAdminApp!);
+      
+      try {
+        await adminAuth.deleteUser(uid);
+      } catch (e) {}
+      await adminDb.collection("users").doc(uid).delete();
+      return res.json({ success: true });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
     }
   });
 

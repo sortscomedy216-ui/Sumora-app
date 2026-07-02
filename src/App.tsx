@@ -1253,34 +1253,27 @@ export default function App() {
                 console.log("Username setup required but modal removed");
               }
 
-              // Set up dynamic real-time admin sync
-              const docRef = doc(db, 'admins', firebaseUser.uid);
-              unsubscribeAdmin = onSnapshot(docRef, (docSnap) => {
-                const exists = docSnap.exists();
-                const dData = exists ? docSnap.data() : null;
-                const rValue = dData?.role || 'none';
-                const isAdminValue = exists && rValue === 'admin';
-
-                console.log("[ADMIN_AUDIT] Real-time admin observer evaluation update:");
-                console.log("AUTH_UID=" + firebaseUser.uid);
-                console.log("ADMIN_DOC_PATH=admins/" + firebaseUser.uid);
-                console.log("DOC_EXISTS=" + exists);
-                console.log("ROLE_VALUE=" + rValue);
-                console.log("IS_ADMIN_RESULT=" + isAdminValue);
-
-                setCurrentUser(prev => {
-                  if (prev && prev.uid === firebaseUser.uid) {
-                    const updated = {
-                      ...prev,
-                      isAdmin: isAdminValue
-                    };
-                    localStorage.setItem('sumora_user', JSON.stringify(updated));
-                    return updated;
-                  }
-                  return prev;
-                });
-              }, (snapErr) => {
-                console.warn("Real-time admin subscription failed:", snapErr.message);
+              // Verify Admin Access via secure backend API
+              firebaseUser.getIdToken().then(async (token) => {
+                 try {
+                    const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/verify-admin`, {
+                       method: 'POST',
+                       headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                    if (res.ok) {
+                       const data = await res.json();
+                       setCurrentUser(prev => {
+                         if (prev && prev.uid === firebaseUser.uid) {
+                           const updated = { ...prev, isAdmin: data.isAdmin, isSuperAdmin: data.isSuperAdmin };
+                           localStorage.setItem('sumora_user', JSON.stringify(updated));
+                           return updated;
+                         }
+                         return prev;
+                       });
+                    }
+                 } catch (err) {
+                    console.error("Admin verification failed:", err);
+                 }
               });
 
             } catch (err: any) {
@@ -1499,43 +1492,19 @@ export default function App() {
   const handleAddPin = async (newPin: Pin) => {
     if (isRealFirebase && db && currentUser && currentUser.isAdmin) {
       try {
-        // Ensure category exists or add to 'categories' collection dynamically first!
-        if (newPin.category && newPin.category !== 'All') {
-          const categoryId = newPin.category.trim();
-          const categoryRef = doc(db, 'categories', categoryId);
-          const catSnap = await getDoc(categoryRef);
-          if (!catSnap.exists()) {
-            await setDoc(categoryRef, {
-              name: categoryId,
-              createdAt: serverTimestamp()
-            });
-            console.log("Category Created - doc added to categories:", categoryId);
-          }
-        }
-
-        const postData = {
-          imageUrl: newPin.imageUrl || '',
-          thumbnailUrl: newPin.thumbnailUrl || getCloudinaryThumbnailUrl(newPin.imageUrl || ''),
-          title: newPin.title || 'Untitled Post',
-          caption: newPin.description || '',
-          category: newPin.category || 'All',
-          tags: newPin.tags || [],
-          author: {
-            name: newPin.author?.name || 'Sumora Creator',
-            avatar: newPin.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-            email: newPin.author?.email || ''
-          },
-          likesCount: 0,
-          comments: [],
-          aspectRatio: newPin.aspectRatio || 'aspect-[3/4]',
-          moderationStatus: 'safe',
-          createdAt: serverTimestamp()
-        };
-
-        const docRef = await addDoc(collection(db, 'posts'), postData);
-        console.log("Post Created - doc added to posts with ID:", docRef.id);
+        const { auth } = await import('./firebase');
+        const token = await auth.currentUser?.getIdToken();
+        const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/admin/create-pin`, {
+           method: 'POST',
+           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+           body: JSON.stringify({ newPin })
+        });
+        if (!res.ok) throw new Error("API failed");
+        const data = await res.json();
+        
+        console.log("Post Created - doc added to posts with ID:", data.id);
         const addedCard: Pin = {
-          id: docRef.id,
+          id: data.id,
           title: newPin.title,
           description: newPin.description,
           imageUrl: newPin.imageUrl,
@@ -1813,30 +1782,8 @@ export default function App() {
           }
         }
 
-        const docRef = doc(db, 'admins', user.uid);
-        const docSnap = await getDoc(docRef);
-        const exists = docSnap.exists();
-        const dData = exists ? docSnap.data() : null;
-        const rValue = dData?.role || 'none';
-
-        if (exists && rValue === 'admin') {
-          isAdminValue = true;
-        }
-
-        console.log("[ADMIN_AUDIT] Custom login handler evaluation:");
-        console.log("AUTH_UID=" + user.uid);
-        console.log("ADMIN_DOC_PATH=admins/" + user.uid);
-        console.log("DOC_EXISTS=" + exists);
-        console.log("ROLE_VALUE=" + rValue);
-        console.log("IS_ADMIN_RESULT=" + isAdminValue);
       } catch (err: any) {
-        console.log('Firestore user/admin login configuration check bypassed silently for uid:', user.uid, err?.message);
-        console.log("[ADMIN_AUDIT] Error during custom login handler evaluation:");
-        console.log("AUTH_UID=" + user.uid);
-        console.log("ADMIN_DOC_PATH=admins/" + user.uid);
-        console.log("DOC_EXISTS=false");
-        console.log("ROLE_VALUE=none");
-        console.log("IS_ADMIN_RESULT=" + isAdminValue);
+        console.error('Firestore user login configuration check failed:', err?.message);
       }
       setCurrentUser({ ...user, isAdmin: isAdminValue });
     } else {
