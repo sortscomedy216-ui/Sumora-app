@@ -625,7 +625,12 @@ export default function PinDetailModal({
               />
             </div>
             <button
-              onClick={() => {
+              onClick={async () => {
+                const { isSafeWord } = await import('../lib/moderation');
+                if (!isSafeWord(editTitle) || !isSafeWord(editCategory)) {
+                  alert("Your edits contain inappropriate content and cannot be saved.");
+                  return;
+                }
                 onEditPin?.(pin.id, { title: editTitle, category: editCategory });
                 setIsEditing(false);
               }}

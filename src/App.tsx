@@ -432,12 +432,14 @@ export default function App() {
   // Authentication states
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
 
   // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
   useEffect(() => {
     if (!isRealFirebase) {
       localStorage.removeItem('sumora_user');
       setCurrentUser(null);
+      setIsAuthLoaded(true);
       return;
     }
     const savedUser = localStorage.getItem('sumora_user');
@@ -1156,6 +1158,7 @@ export default function App() {
 
     if (isRealFirebase && auth) {
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+        setIsAuthLoaded(true);
         console.log("[Auth] Firebase Auth state changed:", firebaseUser ? `User ID ${firebaseUser.uid}` : "No user");
         window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `onAuthStateChanged: ${firebaseUser ? firebaseUser.uid : 'null'}` }));
         // Clean up previous admin listener if any
@@ -2053,16 +2056,16 @@ export default function App() {
     setShowSplash(false);
   };
 
-  if (showSplash) {
+  if (showSplash || !isAuthLoaded) {
     return <Splash onComplete={handleSplashComplete} />;
-  }
-
-  if (isInitiallyLoading) {
-    return <SkeletonFeed />;
   }
 
   if (!currentUser) {
     return <AuthScreen onLoginSuccess={() => setActiveTab('home')} />;
+  }
+
+  if (isInitiallyLoading) {
+    return <SkeletonFeed />;
   }
 
   return (
@@ -2772,25 +2775,6 @@ export default function App() {
 
 
 
-      {/* Tracing Logs UI */}
-      {tracingLogs.length > 0 && (
-        <div className="fixed top-0 left-0 right-0 p-2 z-[9999] pointer-events-none">
-          <div className="bg-black/80 backdrop-blur-md rounded-lg p-3 text-[10px] font-mono text-green-400 space-y-1 max-h-[50vh] overflow-y-auto border border-zinc-800 shadow-2xl pointer-events-auto">
-            <div className="flex justify-between items-center mb-2 pb-2 border-b border-zinc-800">
-              <span className="font-bold text-white">OAuth Trace</span>
-              <button 
-                onClick={() => setTracingLogs([])}
-                className="text-zinc-400 hover:text-white px-2 py-1 rounded bg-zinc-800"
-              >
-                Clear
-              </button>
-            </div>
-            {tracingLogs.map((log, i) => (
-              <div key={i} className="break-all">{log}</div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

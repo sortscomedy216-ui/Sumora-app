@@ -107,6 +107,16 @@ export default function SearchTabContent({
         setSearchResults([]);
         return;
       }
+      
+      const { isSafeWord } = await import('../lib/moderation');
+      if (!isSafeWord(term)) {
+        setSearchResults([]);
+        setSearching(false);
+        setBannedSearch(true);
+        return;
+      } else {
+        setBannedSearch(false);
+      }
 
       setSearching(true);
       saveRecentSearch(debouncedQuery);

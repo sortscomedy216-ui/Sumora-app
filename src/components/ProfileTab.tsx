@@ -6,7 +6,7 @@ import { isRealFirebase, auth, db } from '../firebase';
 import { signOut, updateProfile } from 'firebase/auth';
 import { Browser } from '@capacitor/browser';
 
-import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocs, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
 import CachedImage from './CachedImage';
@@ -298,7 +298,10 @@ export default function ProfileTab({
     if (isRealFirebase && db) {
       try {
         await deleteDoc(doc(db, 'upload_queue', uploadId));
-        console.log("Deleted upload queue item:", uploadId);
+        setMyUploads((prev) => prev.filter(u => u.id !== uploadId));
+        if (currentUser?.isAdmin) {
+          setAdminQueue((prev) => prev.filter(u => u.id !== uploadId));
+        }
       } catch (err) {
         console.error("Failed to delete upload queue item:", err);
       }
@@ -558,6 +561,12 @@ export default function ProfileTab({
 
     if (!validateImageUrl(pubImageUrl)) {
       alert("Validation Error: Please provide a valid direct image URL (extension .jpg, .jpeg, .png, .webp required)!");
+      return;
+    }
+
+    const { isSafeWord } = await import('../lib/moderation');
+    if (!isSafeWord(pubTitle) || !isSafeWord(pubCaption) || pubTags.split(',').some(tag => !isSafeWord(tag.trim()))) {
+      alert("Your post contains inappropriate content and cannot be published.");
       return;
     }
 
@@ -1389,160 +1398,246 @@ export default function ProfileTab({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="flex flex-col items-center"
+            className="flex flex-col w-full max-w-lg mx-auto text-left relative"
           >
-            {/* User Details box */}
-            <div className="flex flex-col items-center text-center mb-8 relative max-w-md">
-              <div className="relative mb-4 group select-none">
-                {currentUser.photoURL ? (
-                  <img
-                    src={currentUser.photoURL}
-                    alt={currentUser.displayName || ''}
-                    referrerPolicy="no-referrer"
-                    className="w-24 h-24 rounded-full object-cover border-4 border-zinc-800 shadow-2xl"
-                  />
-                ) : (
-                  <div className="w-24 h-24 rounded-full bg-zinc-800 text-white flex items-center justify-center font-black text-3xl border-4 border-zinc-855 shadow-2xl">
-                    {currentUser.displayName?.charAt(0) || currentUser.email?.charAt(0).toUpperCase() || 'S'}
-                  </div>
-                )}
-
-              </div>
-
-              {isEditingUsername ? (
-                <div className="w-full max-w-xs mt-2 px-4 py-3 bg-zinc-950/60 border border-zinc-850 rounded-2xl flex flex-col items-center gap-2.5 shadow-xl">
-                  <div className="flex items-center gap-2 text-zinc-400 self-start text-[10px] font-bold uppercase tracking-wider font-mono">
-                    <UserIcon className="w-3 h-3 text-white" />
-                    <span>Set Your Username</span>
-                  </div>
-                  
-                  <input
-                    type="text"
-                    value={tempUsername}
-                    onChange={(e) => setTempUsername(e.target.value)}
-                    placeholder="Enter username..."
-                    disabled={isSavingUsername}
-                    className="w-full px-3 py-1.5 bg-zinc-900 border border-zinc-800 focus:border-white focus:outline-hidden rounded-xl text-xs font-sans font-medium text-white transition-all text-center placeholder-zinc-650"
-                    maxLength={30}
-                    autoFocus
-                  />
-
-                  {usernameMessage && (
-                    <p className="text-[10px] text-zinc-350 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-lg font-medium self-start">
-                      {usernameMessage}
-                    </p>
-                  )}
-
-                  <div className="flex items-center gap-2 w-full pt-1">
-                    {currentUser.displayName && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTempUsername(currentUser.displayName || '');
-                          setIsEditingUsername(false);
-                          setUsernameMessage(null);
-                        }}
-                        disabled={isSavingUsername}
-                        className="flex-1 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 font-bold text-[11px] cursor-pointer transition-colors"
-                      >
-                        Cancel
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleSaveUsername}
-                      disabled={isSavingUsername}
-                      className="flex-1 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black font-black text-[11px] cursor-pointer transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1 shadow-md"
-                    >
-                      {isSavingUsername ? (
-                        <span>Saving...</span>
-                      ) : (
-                        <>
-                          <Check className="w-3 h-3" />
-                          <span>Save</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+            {/* Header: Username and Menu */}
+            <div className="flex items-center justify-between mb-6 px-4">
+              <h2 className="text-xl font-bold text-white flex items-center gap-1 font-sans">
+                {dbUserProfile?.username || currentUser.displayName || 'user'} <span className="text-xs ml-1">▼</span>
+              </h2>
+              <div className="flex gap-4 items-center">
+                <div className="w-6 h-6 border-2 border-white rounded-full flex items-center justify-center font-bold text-xs select-none">@</div>
+                {/* Simulated Menu Icon */}
+                <div className="flex flex-col gap-1 w-5 justify-center cursor-pointer">
+                  <div className="h-0.5 bg-white w-full rounded"></div>
+                  <div className="h-0.5 bg-white w-full rounded"></div>
+                  <div className="h-0.5 bg-white w-full rounded"></div>
                 </div>
-              ) : (
-                <div className="flex flex-col items-center relative">
-                  <div className="flex items-center gap-2 justify-center">
-                    <h2 className="text-3xl font-black tracking-tight mb-0.5 text-zinc-100 font-sans">
-                      {dbUserProfile?.name || currentUser.displayName || 'Sumora Explorer'}
-                    </h2>
-                    <button
-                      onClick={() => {
-                        setTempUsername(dbUserProfile?.name || currentUser.displayName || '');
-                        setIsEditingUsername(true);
-                      }}
-                      title="Edit Username"
-                      className="p-1.5 text-zinc-500 hover:text-white hover:bg-zinc-950/40 rounded-lg cursor-pointer transition-colors"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {dbUserProfile?.username && (
-                    <span className="text-xs font-mono text-white/50 tracking-wide select-all bg-zinc-950/40 px-2 py-0.5 rounded border border-zinc-900 mb-1">
-                      @{dbUserProfile.username}
-                    </span>
-                  )}
-                  {usernameMessage && (
-                    <p className="text-[10.5px] text-zinc-400 font-bold mt-1 text-center bg-zinc-950/40 border border-zinc-850 px-2 py-0.5 rounded-md">
-                      {usernameMessage}
-                    </p>
-                  )}
-                </div>
-              )}
-              <p className="text-zinc-500 text-xs font-mono mt-1 mb-4">
-                {dbUserProfile?.email || currentUser.email || 'explorer@sumora.in'}
-              </p>
-
-              {/* Simple aesthetic bio stats showing live counts from Firestore */}
-              <div className="flex items-center gap-6 py-2.5 px-6 bg-zinc-950/40 rounded-full border border-zinc-850 mb-6 text-zinc-300 font-mono text-xs">
-                <div>
-                  <span className="font-bold text-white mr-1">{dbSavedCount}</span> Saved
-                </div>
-                <div className="w-1.5 h-1.5 rounded-full bg-zinc-700" />
-                <div>
-                  <span className="font-bold text-white mr-1">{dbLikedCount}</span> Liked
-                </div>
-                <div className="w-1.5 h-1.5 rounded-full bg-zinc-700" />
-                <div>
-                  <span className="font-bold text-white mr-1">{createdPins.length}</span> Created
-                </div>
-              </div>
-
-              {/* Action Buttons row */}
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  onClick={handleLogoutAction}
-                  className="px-5 py-2.5 rounded-full border border-zinc-800 hover:border-white bg-zinc-950 hover:bg-white/5 text-zinc-400 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Logout</span>
-                </button>
-                {currentUser?.isAdmin && (
-                  <button
-                    onClick={() => setShowAdminPanel(true)}
-                    className="px-5 py-2.5 rounded-full border border-zinc-850 bg-white hover:bg-zinc-200 text-zinc-950 font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Admin Panel</span>
-                  </button>
-                )}
               </div>
             </div>
 
-            {/* TAB SELECTOR: Saved vs Liked vs Uploads */}
-            <div className="flex items-center justify-center gap-6 border-b border-zinc-850 w-full mb-8">
+            {/* Profile Image and Stats */}
+            <div className="flex items-center gap-6 mb-4 px-4">
+              <div 
+                 className="relative group cursor-pointer shrink-0"
+                 onClick={() => {
+                    const letter = prompt('Enter a single letter for your profile picture:');
+                    if (letter && letter.length === 1) {
+                       if (isRealFirebase && db && currentUser) {
+                           const userRef = doc(db, 'users', currentUser.uid);
+                           setDoc(userRef, { photoLetter: letter.toUpperCase() }, { merge: true });
+                       }
+                    }
+                 }}
+                 title="Tap to change profile letter"
+              >
+                <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-pink-500 via-red-500 to-yellow-500 flex items-center justify-center text-4xl font-bold text-white shadow-lg overflow-hidden border-2 border-zinc-900">
+                  {dbUserProfile?.photoLetter ? (
+                    dbUserProfile.photoLetter
+                  ) : (
+                    currentUser.displayName?.charAt(0) || currentUser.email?.charAt(0).toUpperCase() || 'S'
+                  )}
+                </div>
+                <div className="absolute bottom-0 right-0 w-6 h-6 bg-blue-500 rounded-full flex items-center justify-center text-white border-2 border-black">
+                   <Plus className="w-4 h-4" />
+                </div>
+              </div>
+
+              <div className="flex gap-8 flex-1 justify-center text-center pr-4">
+                 <div className="flex flex-col">
+                    <span className="text-lg font-bold text-white">{myUploads.length}</span>
+                    <span className="text-[11px] text-zinc-400">posts</span>
+                 </div>
+                 {/* Followers and Following removed as requested */}
+              </div>
+            </div>
+
+            {/* Bio Section */}
+            <div className="mb-4 text-sm px-4">
+              <h3 className="font-bold text-white mb-1">{dbUserProfile?.name || currentUser.displayName || 'Sumora User'}</h3>
+              <p className="text-zinc-200 leading-snug whitespace-pre-wrap max-w-xs break-words">
+                 {dbUserProfile?.bio || ''}
+              </p>
+              {dbUserProfile?.link && (
+                <a href="#" className="text-blue-400 flex items-center gap-1 mt-1 font-medium">
+                  <span className="text-xs">🔗</span> {dbUserProfile.link}
+                </a>
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex items-center gap-2 mb-8 px-4">
+              <button
+                onClick={() => setIsEditingUsername(true)}
+                className="flex-1 py-1.5 bg-zinc-800 text-white font-semibold rounded-lg text-sm hover:bg-zinc-700 transition-colors"
+              >
+                Edit profile
+              </button>
+              {currentUser?.isAdmin && (
+                <button
+                  onClick={() => setShowAdminPanel(true)}
+                  className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white flex items-center justify-center transition-colors"
+                  title="Admin Panel"
+                >
+                   <ShieldCheck className="w-5 h-5" />
+                </button>
+              )}
+              <button
+                onClick={handleLogoutAction}
+                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-rose-500 flex items-center justify-center transition-colors"
+                title="Logout"
+              >
+                 <LogOut className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Edit Profile Modal */}
+            <AnimatePresence>
+              {isEditingUsername && (
+                <motion.div 
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm"
+                >
+                  <motion.div 
+                    initial={{ scale: 0.95 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0.95 }}
+                    className="w-full max-w-sm bg-zinc-900 rounded-2xl p-6 border border-zinc-800 shadow-2xl"
+                  >
+                     <h3 className="text-xl font-bold text-white mb-5 font-sans">Edit Profile</h3>
+                     
+                     <div className="space-y-4">
+                       <div>
+                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Nickname (Display Name)</label>
+                         <input 
+                           type="text" 
+                           value={tempUsername}
+                           onChange={(e) => setTempUsername(e.target.value)}
+                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500" 
+                         />
+                       </div>
+                       <div>
+                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Username (must be available)</label>
+                         <input 
+                           type="text"
+                           id="editUsernameInput"
+                           defaultValue={dbUserProfile?.username || ''}
+                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500" 
+                         />
+                       </div>
+                       <div>
+                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Bio (Max 100 characters)</label>
+                         <textarea 
+                           maxLength={100}
+                           rows={3}
+                           id="editBioInput"
+                           defaultValue={dbUserProfile?.bio || ''}
+                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500 resize-none" 
+                         />
+                       </div>
+                       <div>
+                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Email (Read Only)</label>
+                         <input 
+                           type="email" 
+                           value={dbUserProfile?.email || currentUser.email || ''}
+                           readOnly
+                           className="w-full bg-zinc-900/50 border border-zinc-800 text-zinc-500 rounded-xl px-3.5 py-2.5 text-sm cursor-not-allowed" 
+                         />
+                       </div>
+                     </div>
+
+                     {usernameMessage && (
+                        <p className="text-xs text-rose-400 font-medium mt-3 bg-rose-950/30 px-3 py-1.5 rounded-lg">
+                          {usernameMessage}
+                        </p>
+                     )}
+
+                     <div className="flex gap-3 mt-6">
+                        <button 
+                           onClick={() => setIsEditingUsername(false)}
+                           className="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold transition-colors"
+                        >
+                           Cancel
+                        </button>
+                        <button 
+                           onClick={async () => {
+                             const bioVal = (document.getElementById('editBioInput') as HTMLTextAreaElement)?.value || '';
+                             const newUsername = (document.getElementById('editUsernameInput') as HTMLInputElement)?.value || '';
+                             
+                             if (isRealFirebase && db && currentUser) {
+                               const userRef = doc(db, 'users', currentUser.uid);
+                               
+                               // Handle checking username availability if it changed
+                               if (newUsername && newUsername !== dbUserProfile?.username) {
+                                  try {
+                                      const usernamesRef = collection(db, 'usernames');
+                                      const q = query(usernamesRef, where('username', '==', newUsername));
+                                      const querySnapshot = await getDocs(q);
+                                      if (!querySnapshot.empty) {
+                                          setUsernameMessage("Username is unavailable.");
+                                          return;
+                                      } else {
+                                          // Delete old username mapping
+                                          if (dbUserProfile?.username) {
+                                              const oldUsernameRef = doc(db, 'usernames', dbUserProfile.username);
+                                              await deleteDoc(oldUsernameRef);
+                                          }
+                                          // Set new username mapping
+                                          const newUsernameRef = doc(db, 'usernames', newUsername);
+                                          await setDoc(newUsernameRef, { uid: currentUser.uid });
+                                          await setDoc(userRef, { username: newUsername }, { merge: true });
+                                      }
+                                  } catch (error) {
+                                      console.error("Error updating username", error);
+                                      setUsernameMessage("Failed to check username availability.");
+                                      return;
+                                  }
+                               }
+
+                               await setDoc(userRef, { bio: bioVal }, { merge: true });
+                             }
+                             handleSaveUsername(); // Saves the Name (tempUsername)
+                           }}
+                           disabled={isSavingUsername}
+                           className="flex-1 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-bold transition-colors flex justify-center items-center gap-2"
+                        >
+                           {isSavingUsername ? (
+                             <Sparkles className="w-4 h-4 animate-spin" />
+                           ) : (
+                             "Save"
+                           )}
+                        </button>
+                     </div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* TAB SELECTOR: Uploads, Saved, Liked */}
+            <div className="flex items-center justify-around border-b border-zinc-850 w-full mb-1">
+              <button
+                onClick={() => setActiveSubTab('uploads')}
+                className={`pb-3 pt-3 flex-1 flex justify-center items-center transition-all focus:outline-none relative cursor-pointer ${
+                  activeSubTab === 'uploads' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+                title="Posts"
+              >
+                <svg aria-label="Posts" className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2.982c-4.975 0-9.018 4.043-9.018 9.018 0 4.975 4.043 9.018 9.018 9.018 4.975 0 9.018-4.043 9.018-9.018 0-4.975-4.043-9.018-9.018-9.018zm0 16.536c-4.146 0-7.518-3.372-7.518-7.518 0-4.146 3.372-7.518 7.518-7.518 4.146 0 7.518 3.372 7.518 7.518 0 4.146-3.372 7.518-7.518 7.518zM8.5 7.5h7c.553 0 1 .447 1 1v7c0 .553-.447 1-1 1h-7c-.553 0-1-.447-1-1v-7c0-.553.447-1 1-1zm6 7.5v-6h-5v6h5z"></path></svg>
+                {activeSubTab === 'uploads' && (
+                  <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
+                )}
+              </button>
+
               <button
                 onClick={() => setActiveSubTab('saved')}
-                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer ${
+                className={`pb-3 pt-3 flex-1 flex justify-center items-center transition-all focus:outline-none relative cursor-pointer ${
                   activeSubTab === 'saved' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
+                title="Saved"
               >
-                Saved Photos
+                <svg aria-label="Saved" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><polygon points="5 3 19 3 19 21 12 16 5 21 5 3"></polygon></svg>
                 {activeSubTab === 'saved' && (
                   <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
                 )}
@@ -1550,29 +1645,13 @@ export default function ProfileTab({
 
               <button
                 onClick={() => setActiveSubTab('liked')}
-                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer ${
+                className={`pb-3 pt-3 flex-1 flex justify-center items-center transition-all focus:outline-none relative cursor-pointer ${
                   activeSubTab === 'liked' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
+                title="Liked"
               >
-                Liked Photos
+                <svg aria-label="Liked" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
                 {activeSubTab === 'liked' && (
-                  <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveSubTab('uploads')}
-                className={`pb-3 font-sans font-bold text-sm transition-all focus:outline-hidden relative cursor-pointer flex items-center gap-1.5 ${
-                  activeSubTab === 'uploads' ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
-                }`}
-              >
-                <span>My Uploads</span>
-                {myUploads.length > 0 && (
-                  <span className="bg-zinc-800 text-[10px] text-zinc-300 px-1.5 py-0.5 rounded-full font-mono font-bold">
-                    {myUploads.length}
-                  </span>
-                )}
-                {activeSubTab === 'uploads' && (
                   <motion.div layoutId="profileTabs" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white" />
                 )}
               </button>

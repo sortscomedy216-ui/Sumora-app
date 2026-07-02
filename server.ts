@@ -147,6 +147,10 @@ async function startServer() {
   // Rate limiter for OTP requests (in-memory, mapping email to timestamp)
   const otpRateLimit = new Map<string, number>();
   
+  // Daily Global Limit
+  let dailyOtpCount = 0;
+  let lastOtpResetDate = new Date().toDateString();
+  
   app.post("/api/auth/check-username", async (req, res): Promise<any> => {
     console.log(`[Auth API] /check-username called with body:`, req.body);
     try {
@@ -155,16 +159,26 @@ async function startServer() {
         console.log(`[Auth API] Username ${username} format invalid`);
         return res.json({ available: false, error: "Invalid format" });
       }
+      
+      const { isSafeWord } = await import('./src/lib/moderation.js');
+      if (!isSafeWord(username)) {
+        console.log(`[Auth API] Username ${username} failed safety check`);
+        return res.json({ available: false, error: "This username is unavailable." });
+      }
+
       if (!firebaseAdminApp) {
         console.error(`[Auth API] Firebase admin not configured`);
         return res.status(500).json({ error: "Firebase not configured" });
       }
       const adminDb = getFirestore(firebaseAdminApp);
       console.log(`[Auth API] Checking availability of username: ${username}`);
+      // Check both 'usernames' collection and query 'users' collection to be absolutely sure
       const docRef = adminDb.collection("usernames").doc(username);
       const docSnap = await docRef.get();
-      console.log(`[Auth API] Username ${username} doc exists: ${docSnap.exists}`);
-      return res.json({ available: !docSnap.exists });
+      const usersQuery = await adminDb.collection("users").where("username", "==", username).limit(1).get();
+      const isTaken = docSnap.exists || !usersQuery.empty;
+      console.log(`[Auth API] Username ${username} taken: ${isTaken}`);
+      return res.json({ available: !isTaken });
     } catch (e) {
       console.error(`[Auth API] /check-username Error:`, e);
       return res.status(500).json({ error: "Server error" });
@@ -188,6 +202,16 @@ async function startServer() {
          if (!existingEmail.empty) {
             return res.status(400).json({ error: "This email is already registered. Please log in instead." });
          }
+      }
+
+      // 0. Daily Limit check
+      const currentDate = new Date().toDateString();
+      if (currentDate !== lastOtpResetDate) {
+        dailyOtpCount = 0;
+        lastOtpResetDate = currentDate;
+      }
+      if (dailyOtpCount >= 300) {
+        return res.status(429).json({ error: "login time out" });
       }
 
       // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
@@ -237,6 +261,8 @@ async function startServer() {
 
       console.log(`[OTP Request] Sending fetch request to api.brevo.com...`);
       
+      dailyOtpCount++;
+      console.log(`[OTP] Daily OTP count is now ${dailyOtpCount}/300`);
       const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: {
@@ -698,6 +724,11 @@ async function startServer() {
       // Validate format
       if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
         return res.status(400).json({ error: "Username must be 3-20 characters long and can only contain lowercase letters, numbers, underscores, and dots." });
+      }
+
+      const { isSafeWord } = await import('./src/lib/moderation.js');
+      if (!isSafeWord(username)) {
+        return res.status(400).json({ error: "This username is unavailable." });
       }
 
       const uid = decodedToken.uid;

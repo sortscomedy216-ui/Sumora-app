@@ -265,6 +265,12 @@ export default function UploadTab({
       return;
     }
 
+    const { isSafeWord } = await import('../lib/moderation');
+    if (!isSafeWord(title) || !isSafeWord(description) || customTags.some(tag => !isSafeWord(tag))) {
+      setErrorMsg("Your post contains inappropriate content and cannot be uploaded.");
+      return;
+    }
+
     // Prepare compressed base64 if not already eagerly processed
     let finalBase64 = compressedBase64;
     if (!finalBase64 && selectedFile) {
