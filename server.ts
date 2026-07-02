@@ -96,6 +96,36 @@ async function startServer() {
     console.log("[OAuth] Configuration OK: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are present.");
   }
 
+  // Debug Brevo Configuration on Startup
+  const debugBrevo = () => {
+    const key = process.env.BREVO_API_KEY;
+    const fromEmail = process.env.FROM_EMAIL;
+    const fromName = process.env.FROM_NAME;
+
+    console.log(`[Brevo Startup Check] BREVO_API_KEY present: ${!!key}`);
+    
+    const checkUnicode = (name: string, value: string | undefined) => {
+      if (value) {
+        console.log(`[Brevo Startup Check] ${name} length: ${value.length}`);
+        console.log(`[Brevo Startup Check] ${name} First character code point: ${value.charCodeAt(0)}`);
+        
+        const hiddenChars = value.match(/[^\x20-\x7E]/g);
+        if (hiddenChars) {
+          console.warn(`[Brevo Startup Check] WARNING: ${name} contains non-printable/hidden unicode characters:`, hiddenChars.map(c => c.charCodeAt(0)));
+        }
+      }
+    };
+
+    checkUnicode('BREVO_API_KEY', key);
+    
+    console.log(`[Brevo Startup Check] FROM_EMAIL: ${fromEmail}`);
+    checkUnicode('FROM_EMAIL', fromEmail);
+
+    console.log(`[Brevo Startup Check] FROM_NAME: ${fromName}`);
+    checkUnicode('FROM_NAME', fromName);
+  };
+  debugBrevo();
+
   // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
   app.use(cors());
 
@@ -171,15 +201,25 @@ async function startServer() {
       });
 
       // 4. Send OTP via Brevo API
-      // Strip invisible unicode characters like U+200E (Left-to-Right Mark) that might get copied by mistake
-      const brevoApiKey = process.env.BREVO_API_KEY?.replace(/[^\x20-\x7E]/g, '').trim();
-      const fromEmail = process.env.FROM_EMAIL?.replace(/[^\x20-\x7E]/g, '').trim();
-      const fromName = process.env.FROM_NAME?.replace(/[\u200B-\u200D\uFEFF\u200E\u200F]/g, '').trim() || "Sumora";
-      
-      console.log(`[OTP Request] Preparing to send OTP via Brevo...`);
-      console.log(`[OTP Request] BREVO_API_KEY Loaded: ${!!brevoApiKey}`);
-      console.log(`[OTP Request] FROM_EMAIL Loaded: ${fromEmail || 'NOT SET'}`);
-      console.log(`[OTP Request] FROM_NAME Loaded: ${fromName}`);
+      // Ensure all invisible unicode characters (like LRM U+200E) that might be accidentally copied are completely stripped.
+      const stripUnicode = (str: string | undefined) => {
+        if (!str) return "";
+        return str.replace(/[^\x20-\x7E]/g, "").trim();
+      };
+
+      const brevoApiKey = stripUnicode(process.env.BREVO_API_KEY);
+      const fromEmail = stripUnicode(process.env.FROM_EMAIL);
+      const fromName = stripUnicode(process.env.FROM_NAME) || "Sumora";
+      const subject = "Your Sumora Verification Code";
+      const htmlContent = `
+            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+              <h2>Welcome to Sumora</h2>
+              <p>Your verification code is:</p>
+              <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
+              <p>This code will expire in 10 minutes.</p>
+              <p>If you did not request this code, please ignore this email.</p>
+            </div>
+          `;
 
       if (!brevoApiKey || !fromEmail) {
         console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
@@ -187,6 +227,7 @@ async function startServer() {
       }
 
       console.log(`[OTP Request] Sending fetch request to api.brevo.com...`);
+      
       const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: {
@@ -197,16 +238,8 @@ async function startServer() {
         body: JSON.stringify({
           sender: { name: fromName, email: fromEmail },
           to: [{ email }],
-          subject: "Your Sumora Verification Code",
-          htmlContent: `
-            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-              <h2>Welcome to Sumora</h2>
-              <p>Your verification code is:</p>
-              <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
-              <p>This code will expire in 10 minutes.</p>
-              <p>If you did not request this code, please ignore this email.</p>
-            </div>
-          `
+          subject: subject,
+          htmlContent: htmlContent
         })
       });
 
@@ -216,7 +249,13 @@ async function startServer() {
         const errData = await emailResponse.text();
         console.error(`[Brevo API Error] Status: ${emailResponse.status}, Response: ${errData}`);
         otpRateLimit.delete(email);
-        return res.status(500).json({ error: "Failed to send OTP email. Please try again.", details: errData, status: emailResponse.status });
+        
+        let errorMessage = "Failed to send OTP email.";
+        if ([400, 401, 403, 429].includes(emailResponse.status)) {
+          errorMessage = `Brevo API Error (${emailResponse.status})`;
+        }
+        
+        return res.status(emailResponse.status >= 400 ? emailResponse.status : 500).json({ error: errorMessage, details: errData, status: emailResponse.status });
       }
 
       const responseData = await emailResponse.text();
@@ -227,7 +266,7 @@ async function startServer() {
       console.error("[OTP Request Error] Fatal Exception in /api/auth/request-otp:", err);
       // Send the stack trace or message back for debugging in Production UI
       return res.status(500).json({ 
-        error: "Internal server error while requesting OTP.", 
+        error: `Exception during OTP request: ${err?.message || String(err)}`, 
         details: err?.message || String(err),
         stack: err?.stack || "No stack trace"
       });
