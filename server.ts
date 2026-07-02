@@ -429,7 +429,6 @@ async function startServer() {
               updatedAt: FieldValue.serverTimestamp(),
               lastLoginAt: FieldValue.serverTimestamp(),
               accountStatus: "active",
-              role: "user",
               hasSetCustomUsername: true,
               fcmToken: null,
               fcmTokenUpdatedAt: null,
@@ -887,19 +886,25 @@ async function startServer() {
       const decodedToken = await adminAuth.verifyIdToken(idToken);
       const uid = decodedToken.uid;
       
+      let isAdmin = false;
+      let isSuperAdmin = false;
+
       const adminDocRef = adminDb.collection("admins").doc(uid);
       const adminDocSnap = await adminDocRef.get();
-      if (!adminDocSnap.exists) {
+      if (adminDocSnap.exists) {
+        const adminData = adminDocSnap.data();
+        if (adminData?.role === "admin" && adminData?.isActive === true) {
+          isAdmin = true;
+          isSuperAdmin = adminData?.isSuperAdmin === true;
+        }
+      }
+
+      if (!isAdmin) {
         return res.status(403).json({ error: "Forbidden: Not an admin." });
       }
       
-      const adminData = adminDocSnap.data();
-      if (adminData?.role !== "admin" || adminData?.isActive !== true) {
-        return res.status(403).json({ error: "Forbidden: Admin access disabled or revoked." });
-      }
-      
       req.user = decodedToken;
-      req.adminData = adminData;
+      req.adminData = { role: "admin", isSuperAdmin };
       next();
     } catch (err: any) {
       console.error("[Verify Admin] Error:", err?.message);

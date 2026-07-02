@@ -1218,7 +1218,6 @@ export default function App() {
                   updatedAt: serverTimestamp(),
                   lastLoginAt: serverTimestamp(),
                   accountStatus: "active",
-                  role: "user",
                   hasSetCustomUsername: true,
                   fcmToken: cachedToken || null,
                   fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null,
@@ -1252,33 +1251,27 @@ export default function App() {
               if (requiresUsernameSetup) {
                 console.log("Username setup required but modal removed");
               }
-
-              // Verify Admin Access via secure backend API
-              firebaseUser.getIdToken().then(async (token) => {
-                 try {
-                    const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/verify-admin`, {
-                       method: 'POST',
-                       headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    if (res.ok) {
-                       const data = await res.json();
-                       setCurrentUser(prev => {
-                         if (prev && prev.uid === firebaseUser.uid) {
-                           const updated = { ...prev, isAdmin: data.isAdmin, isSuperAdmin: data.isSuperAdmin };
-                           localStorage.setItem('sumora_user', JSON.stringify(updated));
-                           return updated;
-                         }
-                         return prev;
-                       });
-                    }
-                 } catch (err) {
-                    console.error("Admin verification failed:", err);
-                 }
-              });
-
             } catch (err: any) {
               console.log('Firestore administrative collection check bypassed silently for uid:', firebaseUser.uid, err?.message);
             }
+          }
+
+          let isAdmin = false;
+          let isSuperAdmin = false;
+          // Verify Admin Access via secure backend API
+          try {
+             const token = await firebaseUser.getIdToken();
+             const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/verify-admin`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+             });
+             if (res.ok) {
+                const data = await res.json();
+                isAdmin = data.isAdmin;
+                isSuperAdmin = data.isSuperAdmin;
+             }
+          } catch (err) {
+             console.error("Admin verification failed:", err);
           }
 
           const userObj: User = {
@@ -1286,7 +1279,8 @@ export default function App() {
             displayName: firebaseUser.displayName,
             email: firebaseUser.email,
             photoURL: firebaseUser.photoURL,
-            isAdmin: false // will be updated immediately if the onSnapshot callback fires
+            isAdmin,
+            isSuperAdmin
           };
           setCurrentUser(userObj);
           localStorage.setItem('sumora_user', JSON.stringify(userObj));
@@ -1760,6 +1754,7 @@ export default function App() {
   const handleLoginUser = async (user: User) => {
     if (isRealFirebase && db && user) {
       let isAdminValue = user.isAdmin || false;
+      let isSuperAdminValue = user.isSuperAdmin || false;
       try {
         // Sync user document
         const userRef = doc(db, 'users', user.uid);
@@ -1785,7 +1780,7 @@ export default function App() {
       } catch (err: any) {
         console.error('Firestore user login configuration check failed:', err?.message);
       }
-      setCurrentUser({ ...user, isAdmin: isAdminValue });
+      setCurrentUser({ ...user, isAdmin: isAdminValue, isSuperAdmin: isSuperAdminValue });
     } else {
       console.error("Authentication rejected: Firebase must be fully configured to authorize sessions.");
       setCurrentUser(null);

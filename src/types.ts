@@ -4,6 +4,7 @@ export interface User {
   email: string | null;
   photoURL: string | null;
   isAdmin?: boolean;
+  isSuperAdmin?: boolean;
 }
 
 export interface Comment {
