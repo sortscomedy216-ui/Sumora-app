@@ -129,6 +129,12 @@ async function startServer() {
 
   // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
   app.use(cors());
+  
+  // Request Logging
+  app.use((req, res, next) => {
+    console.log(`[Express] incoming request: ${req.method} ${req.url}`);
+    next();
+  });
 
   // Global parse middlewares with elevated size limits to handle image base64 uploads
   app.use(express.json({ limit: "50mb" }));
@@ -462,12 +468,17 @@ async function startServer() {
 
   app.post("/api/auth/login", async (req, res): Promise<any> => {
     try {
+      console.log(`[Login] Request received`);
       const { identifier, password } = req.body;
       if (!identifier || !password) {
+        console.log(`[Login] Missing identifier or password`);
         return res.status(400).json({ error: "Email/Username and password are required." });
       }
 
+      console.log(`[Login] Attempting login for identifier: ${identifier}`);
+
       if (!firebaseAdminApp) {
+        console.log(`[Login] Firebase Admin not configured`);
         return res.status(500).json({ error: "Firebase Admin is not configured." });
       }
 
@@ -478,50 +489,83 @@ async function startServer() {
       let uid;
 
       if (identifier.includes("@")) {
-        // 1. Try to find by email
+        console.log(`[Login] Searching by email: ${identifier}`);
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
+          console.log(`[Login] No account found with email: ${identifier}`);
           return res.status(404).json({ error: "No account found with this email" });
         }
         userDocSnap = usersByEmail.docs[0];
       } else {
-        // 2. Try to find by username
+        console.log(`[Login] Searching by username: ${identifier.toLowerCase()}`);
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
+          console.log(`[Login] No account found with username: ${identifier.toLowerCase()}`);
           return res.status(404).json({ error: "No username found" });
         }
         userDocSnap = usersByUsername.docs[0];
       }
 
       if (!userDocSnap) {
+        console.log(`[Login] userDocSnap is null`);
         return res.status(404).json({ error: "User not found." });
       }
 
       const userData = userDocSnap.data();
       uid = userData.uid;
+      console.log(`[Login] User found in users collection with UID: ${uid}`);
 
       if (!userData.passwordHash) {
+         console.log(`[Login] No passwordHash in user document for UID: ${uid}`);
          return res.status(401).json({ error: "Incorrect password." });
       }
 
-      // Verify password
       const isMatch = await bcrypt.compare(password, userData.passwordHash);
       if (!isMatch) {
+         console.log(`[Login] Password mismatch for UID: ${uid}`);
          return res.status(401).json({ error: "Incorrect password." });
       }
 
-      // Update lastLoginAt
+      console.log(`[Login] Login Success`);
+      console.log(`[Login] Password Verified`);
+      console.log(`[Admin] UID = ${uid}`);
+      console.log(`[Admin] Reading admins/${uid}`);
+      
+      const adminDocRef = adminDb.collection("admins").doc(uid);
+      const adminDocSnap = await adminDocRef.get();
+      
+      console.log(`[Admin] Document Exists = ${adminDocSnap.exists}`);
+      
+      let isAdmin = false;
+      let isSuperAdmin = false;
+      
+      if (adminDocSnap.exists) {
+        const adminData = adminDocSnap.data();
+        console.log(`[Admin] Document Data =`, adminData);
+        console.log(`[Admin] role = ${adminData?.role}`);
+        console.log(`[Admin] isActive = ${adminData?.isActive}`);
+        console.log(`[Admin] isSuperAdmin = ${adminData?.isSuperAdmin}`);
+        
+        if (adminData?.role === "admin" && adminData?.isActive === true) {
+           isAdmin = true;
+           isSuperAdmin = adminData?.isSuperAdmin === true;
+           console.log(`[Admin] Access Granted`);
+        } else {
+           console.log(`[Admin] Access Denied`);
+        }
+      } else {
+        console.log(`[Admin] Access Denied`);
+      }
+
       await adminDb.collection("users").doc(uid).update({
          lastLoginAt: FieldValue.serverTimestamp()
       });
 
-      // Create Custom Token for Frontend
       const customToken = await adminAuth.createCustomToken(uid);
-
-      return res.json({ success: true, customToken });
+      return res.json({ success: true, customToken, isAdmin, isSuperAdmin });
     } catch (err: any) {
-      console.error("[Login Error]", err);
-      return res.status(500).json({ error: "Internal server error during login." });
+      console.error("[Login Error] Stack Trace:\n", err.stack || err);
+      return res.status(500).json({ error: err.stack || err.message || "Internal server error during login." });
     }
   });
 
@@ -871,13 +915,16 @@ async function startServer() {
   const verifyAdmin = async (req: any, res: any, next: any) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      console.log("[Verify Admin] Unauthorized: Missing or invalid token.");
       return res.status(401).json({ error: "Missing or malformed Authorization header." });
     }
     const idToken = authHeader.split("Bearer ")[1]?.trim();
     if (!idToken) {
+      console.log("[Verify Admin] Unauthorized: Malformed token.");
       return res.status(401).json({ error: "Invalid Authorization Bearer Token representation." });
     }
     if (!firebaseAdminApp) {
+      console.log("[Verify Admin] Internal Error: Firebase Admin SDK not initialized.");
       return res.status(500).json({ error: "Firebase Admin is not configured." });
     }
     try {
@@ -886,20 +933,32 @@ async function startServer() {
       const decodedToken = await adminAuth.verifyIdToken(idToken);
       const uid = decodedToken.uid;
       
+      console.log(`[Verify Admin] User UID received: ${uid}`);
+
       let isAdmin = false;
       let isSuperAdmin = false;
 
+      console.log(`[Verify Admin] Checking Firestore 'admins' collection for UID: ${uid}`);
       const adminDocRef = adminDb.collection("admins").doc(uid);
       const adminDocSnap = await adminDocRef.get();
+      
       if (adminDocSnap.exists) {
+        console.log(`[Verify Admin] Document found in 'admins' collection for UID: ${uid}`);
         const adminData = adminDocSnap.data();
+        console.log(`[Verify Admin] Admin Data:`, adminData);
         if (adminData?.role === "admin" && adminData?.isActive === true) {
           isAdmin = true;
           isSuperAdmin = adminData?.isSuperAdmin === true;
+          console.log(`[Verify Admin] Access Granted. isSuperAdmin: ${isSuperAdmin}`);
+        } else {
+          console.log(`[Verify Admin] Access Denied. Valid role 'admin' and isActive 'true' not met.`);
         }
+      } else {
+        console.log(`[Verify Admin] Document NOT found in 'admins' collection for UID: ${uid}`);
       }
 
       if (!isAdmin) {
+        console.log(`[Verify Admin] Returning 403 Forbidden.`);
         return res.status(403).json({ error: "Forbidden: Not an admin." });
       }
       
@@ -907,7 +966,7 @@ async function startServer() {
       req.adminData = { role: "admin", isSuperAdmin };
       next();
     } catch (err: any) {
-      console.error("[Verify Admin] Error:", err?.message);
+      console.error("[Verify Admin] Error verifying token or reading Firestore:", err?.message);
       return res.status(401).json({ error: "Authentication failed: ID Token is invalid or expired." });
     }
   };

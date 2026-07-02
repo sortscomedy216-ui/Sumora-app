@@ -1,55 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
 
-    <!-- Background -->
-    <rect
-        x="32"
-        y="32"
-        width="448"
-        height="448"
-        rx="92"
-        fill="#FF1010"/>
+  <!-- Red Squircle -->
+  <rect
+    x="16"
+    y="16"
+    width="480"
+    height="480"
+    rx="120"
+    fill="#FF0303"
+  />
 
-    <!-- Outer Purple Circle -->
-    <circle
-        cx="256"
-        cy="256"
-        r="194"
-        fill="#7A4CFF"/>
+  <g transform="translate(64 64) scale(0.75)">
+    <!-- Purple Ring -->
+    <circle cx="256" cy="256" r="184" fill="#8B5CF6"/>
 
-    <!-- Inner Purple Circle -->
-    <circle
-        cx="256"
-        cy="256"
-        r="178"
-        fill="#BC92FF"/>
+    <!-- Light Purple Ring -->
+    <circle cx="256" cy="256" r="166" fill="#B37DFF"/>
 
-    <!-- White Circle -->
-    <circle
-        cx="256"
-        cy="256"
-        r="151"
-        fill="#FFFFFF"/>
+    <!-- White Center -->
+    <circle cx="256" cy="256" r="136" fill="#FFFFFF"/>
 
-    <!-- S Shape (थोड़ा ऊपर और थोड़ा Left) -->
-    <g transform="translate(-12,-16) scale(1.08)">
-        <path
-            fill="#E63C93"
-            d="
-            M322 150
-            C303 134 277 127 248 127
-            C200 127 168 155 168 196
-            C168 232 193 252 248 264
-            C294 274 311 284 311 305
-            C311 329 288 346 252 346
-            C224 346 199 335 179 316
-            L160 337
-            C183 361 215 374 252 374
-            C312 374 346 344 346 300
-            C346 258 319 235 258 221
-            C217 212 202 202 202 184
-            C202 163 223 153 252 153
-            C275 153 294 160 311 173
-            Z"/>
+    <!-- S : Scale 0.65, slightly higher -->
+    <g transform="translate(89 62) scale(0.65)">
+      <path
+        fill="#E63E98"
+        d="M256 122
+           C185 122 146 158 146 216
+           C146 266 181 294 239 305
+           L284 314
+           C321 321 339 337 339 363
+           C339 393 314 412 272 412
+           C229 412 200 391 195 355
+
+           C194 341 183 332 169 332
+           C153 332 142 343 142 359
+
+           C142 429 198 468 272 468
+           C352 468 396 425 396 359
+           C396 300 359 270 294 257
+           L248 248
+
+           C213 241 196 227 196 206
+           C196 177 219 160 256 160
+           C295 160 317 177 322 207
+
+           C324 222 336 232 351 232
+           C367 232 378 221 378 205
+
+           C378 147 332 122 256 122
+           Z"/>
     </g>
+  </g>
 
 </svg>

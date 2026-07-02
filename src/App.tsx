@@ -1261,7 +1261,7 @@ export default function App() {
           // Verify Admin Access via secure backend API
           try {
              const token = await firebaseUser.getIdToken();
-             const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/verify-admin`, {
+             const res = await fetch(`${getApiUrl('/api/auth/verify-admin')}`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` }
              });
@@ -1269,9 +1269,12 @@ export default function App() {
                 const data = await res.json();
                 isAdmin = data.isAdmin;
                 isSuperAdmin = data.isSuperAdmin;
+             } else {
+                const errorData = await res.json().catch(() => ({}));
+                console.warn(`[Admin Verification] Server returned ${res.status}:`, errorData);
              }
-          } catch (err) {
-             console.error("Admin verification failed:", err);
+          } catch (err: any) {
+             console.error("[Admin Verification] Error occurred. Stack trace:\n", err.stack || err);
           }
 
           const userObj: User = {
