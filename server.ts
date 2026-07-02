@@ -5,6 +5,7 @@ import express from "express";
 import cors from "cors";
 import path from "path";
 import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import cookieParser from "cookie-parser";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
@@ -337,6 +338,9 @@ async function startServer() {
             uid = newUser.uid;
             
             try {
+              const salt = await bcrypt.genSalt(10);
+              const passwordHash = await bcrypt.hash(password, salt);
+
               await adminDb.runTransaction(async (t) => {
                 const usernameDoc = await t.get(usernameRef);
                 if (usernameDoc.exists) {
@@ -348,12 +352,24 @@ async function startServer() {
                 t.set(usernameRef, { uid });
                 t.set(userRef, {
                   uid,
-                  email,
                   username,
+                  email,
+                  passwordHash,
+                  emailVerified: true,
                   displayName: username,
+                  photoURL: "",
+                  bio: "",
                   createdAt: FieldValue.serverTimestamp(),
                   updatedAt: FieldValue.serverTimestamp(),
-                  hasSetCustomUsername: true
+                  lastLoginAt: FieldValue.serverTimestamp(),
+                  accountStatus: "active",
+                  role: "user",
+                  hasSetCustomUsername: true,
+                  fcmToken: null,
+                  fcmTokenUpdatedAt: null,
+                  loginProvider: "password",
+                  appVersion: req.body.appVersion || "unknown",
+                  platform: req.body.platform || "web"
                 });
               });
             } catch (txnErr: any) {
@@ -380,6 +396,67 @@ async function startServer() {
     } catch (err: any) {
       console.error("[OTP Verify Error]", err);
       return res.status(500).json({ error: "Internal server error while verifying OTP." });
+    }
+  });
+
+  app.post("/api/auth/login", async (req, res): Promise<any> => {
+    try {
+      const { identifier, password } = req.body;
+      if (!identifier || !password) {
+        return res.status(400).json({ error: "Email/Username and password are required." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
+      
+      let userDocSnap;
+      let uid;
+
+      // 1. Try to find by email
+      const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
+      if (!usersByEmail.empty) {
+        userDocSnap = usersByEmail.docs[0];
+      } else {
+        // 2. Try to find by username
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier).limit(1).get();
+        if (!usersByUsername.empty) {
+          userDocSnap = usersByUsername.docs[0];
+        }
+      }
+
+      if (!userDocSnap) {
+        return res.status(401).json({ error: "Invalid credentials." });
+      }
+
+      const userData = userDocSnap.data();
+      uid = userData.uid;
+
+      if (!userData.passwordHash) {
+         return res.status(401).json({ error: "Invalid login method for this account." });
+      }
+
+      // Verify password
+      const isMatch = await bcrypt.compare(password, userData.passwordHash);
+      if (!isMatch) {
+         return res.status(401).json({ error: "Invalid credentials." });
+      }
+
+      // Update lastLoginAt
+      await adminDb.collection("users").doc(uid).update({
+         lastLoginAt: FieldValue.serverTimestamp()
+      });
+
+      // Create Custom Token for Frontend
+      const customToken = await adminAuth.createCustomToken(uid);
+
+      return res.json({ success: true, customToken });
+    } catch (err: any) {
+      console.error("[Login Error]", err);
+      return res.status(500).json({ error: "Internal server error during login." });
     }
   });
 

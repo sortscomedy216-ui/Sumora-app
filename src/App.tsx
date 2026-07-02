@@ -1176,18 +1176,10 @@ export default function App() {
               let requiresUsernameSetup = false;
 
               if (!userSnap.exists()) {
-                await setDoc(userRef, {
-                  uid: firebaseUser.uid,
-                  name: 'Sumora Explorer',
-                  email: firebaseUser.email || '',
-                  photoURL: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-                  createdAt: serverTimestamp(),
-                  hasSetCustomUsername: false, // Force them to set a username
-                  fcmToken: cachedToken,
-                  fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null
-                });
-                console.log("[Auth] User Registered - doc created inside users/{uid} collection for:", firebaseUser.uid);
-                requiresUsernameSetup = true;
+                console.error("[Auth] Fatal Error: User document not found in Firestore. This should have been created by the backend.");
+                // We cannot fix this here according to rules, so we just sign out
+                await auth.signOut();
+                return;
               } else {
                 console.log("[Auth] Firestore user verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
                 
@@ -1196,16 +1188,6 @@ export default function App() {
                   requiresUsernameSetup = true;
                 }
                 
-                // Update email if it changed
-                const updates: any = {};
-                if (firebaseUser.email && userData.email !== firebaseUser.email) {
-                  updates.email = firebaseUser.email;
-                }
-                
-                if (Object.keys(updates).length > 0) {
-                  await setDoc(userRef, updates, { merge: true });
-                }
-
                 if (cachedToken) {
                   await syncFcmTokenWithUser(firebaseUser.uid);
                   console.log("User FCM Token synced into existing users/{uid} document and fcm_tokens/{token} directly during login/startup.");
@@ -1760,16 +1742,7 @@ export default function App() {
         const userSnap = await getDoc(userRef);
 
         if (!userSnap.exists()) {
-          await setDoc(userRef, {
-            uid: user.uid,
-            name: user.displayName || 'Sumora Explorer',
-            username: user.email ? user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${Math.floor(100+Math.random()*900)}`,
-            email: user.email || '',
-            photoURL: user.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-            createdAt: serverTimestamp(),
-            hasSetCustomUsername: false // Flag to know if they set customized username!
-          });
-          console.log("User Registered - doc created inside users/{uid} collection for:", user.uid);
+          console.error("User doc not found in handleLoginUser for:", user.uid);
         } else {
           console.log("User Verified - doc already exists in users/{uid} collection for:", user.uid);
           // Update photo and email if they changed from Google

@@ -93,25 +93,31 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
     setError(null);
     setLoading(true);
     try {
-      let emailToLogin = loginIdentifier;
-      // If it's a username (doesn't contain @), lookup the email
-      if (!loginIdentifier.includes('@')) {
-        const q = query(collection(db, 'users'), where('username', '==', loginIdentifier.toLowerCase()), limit(1));
-        const snap = await getDocs(q);
-        if (snap.empty) {
-          throw new Error("Incorrect username or password.");
-        }
-        emailToLogin = snap.docs[0].data().email;
+      const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: loginIdentifier,
+          password: loginPassword
+        })
+      });
+
+      const contentType = response.headers.get("content-type");
+      if (contentType && contentType.includes("text/html")) {
+        throw new Error("Preview Proxy Blocked: Please open the app in a New Tab (icon in top right) to use the backend API.");
       }
-      
-      await signInWithEmailAndPassword(auth, emailToLogin, loginPassword);
-      onLoginSuccess();
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Login failed');
+      }
+
+      if (data.customToken) {
+        await signInWithCustomToken(auth, data.customToken);
+        onLoginSuccess();
+      }
     } catch (err: any) {
-      if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
-        setError("Incorrect username or password.");
-      } else {
-        setError(err.message || "Login failed");
-      }
+      setError(err.message || "Login failed");
     } finally {
       setLoading(false);
     }
