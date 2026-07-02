@@ -334,7 +334,11 @@ async function startServer() {
                return res.status(400).json({ error: "Username already taken." });
             }
 
-            const newUser = await adminAuth.createUser({ email, password });
+            // We do NOT pass email or password here to Firebase Auth.
+            // This bypasses Firebase Auth's "one email per account" limitation,
+            // allowing multiple usernames (accounts) to share the same email.
+            // We handle password hashing and email verification in our own Firestore 'users' collection.
+            const newUser = await adminAuth.createUser({});
             uid = newUser.uid;
             
             try {
@@ -418,16 +422,28 @@ async function startServer() {
 
       if (identifier.includes("@")) {
         // 1. Try to find by email
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
-        if (!usersByEmail.empty) {
-          userDocSnap = usersByEmail.docs[0];
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
+        if (usersByEmail.empty) {
+          return res.status(404).json({ error: "User not found." });
         }
+        if (usersByEmail.size > 1) {
+          return res.json({
+            multipleAccounts: true,
+            accounts: usersByEmail.docs.map(doc => ({
+              username: doc.data().username,
+              photoURL: doc.data().photoURL,
+              displayName: doc.data().displayName
+            }))
+          });
+        }
+        userDocSnap = usersByEmail.docs[0];
       } else {
         // 2. Try to find by username
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (!usersByUsername.empty) {
-          userDocSnap = usersByUsername.docs[0];
+        if (usersByUsername.empty) {
+          return res.status(404).json({ error: "User not found." });
         }
+        userDocSnap = usersByUsername.docs[0];
       }
 
       if (!userDocSnap) {
@@ -477,11 +493,27 @@ async function startServer() {
       
       let userDocSnap;
       if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
-        if (!usersByEmail.empty) userDocSnap = usersByEmail.docs[0];
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
+        if (usersByEmail.empty) {
+          return res.status(404).json({ error: "User not found." });
+        }
+        if (usersByEmail.size > 1) {
+          return res.json({
+            multipleAccounts: true,
+            accounts: usersByEmail.docs.map(doc => ({
+              username: doc.data().username,
+              photoURL: doc.data().photoURL,
+              displayName: doc.data().displayName
+            }))
+          });
+        }
+        userDocSnap = usersByEmail.docs[0];
       } else {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (!usersByUsername.empty) userDocSnap = usersByUsername.docs[0];
+        if (usersByUsername.empty) {
+           return res.status(404).json({ error: "User not found." });
+        }
+        userDocSnap = usersByUsername.docs[0];
       }
 
       if (!userDocSnap) {
@@ -489,6 +521,7 @@ async function startServer() {
       }
 
       const email = userDocSnap.data().email;
+      const targetUid = userDocSnap.data().uid;
 
       // Rate Limiting
       const now = Date.now();
@@ -505,7 +538,8 @@ async function startServer() {
       await adminDb.collection("otps").doc(email).set({
         otp,
         expiresAt,
-        attempts: 0
+        attempts: 0,
+        targetUid // Save which account is being recovered
       });
 
       const stripUnicode = (str: string | undefined) => {
@@ -580,11 +614,20 @@ async function startServer() {
       
       let userDocSnap;
       if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).limit(1).get();
-        if (!usersByEmail.empty) userDocSnap = usersByEmail.docs[0];
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
+        if (usersByEmail.empty) {
+          return res.status(404).json({ error: "User not found." });
+        }
+        if (usersByEmail.size > 1) {
+          return res.status(400).json({ error: "Multiple accounts found. Please use your username instead." });
+        }
+        userDocSnap = usersByEmail.docs[0];
       } else {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (!usersByUsername.empty) userDocSnap = usersByUsername.docs[0];
+        if (usersByUsername.empty) {
+          return res.status(404).json({ error: "User not found." });
+        }
+        userDocSnap = usersByUsername.docs[0];
       }
 
       if (!userDocSnap) {
@@ -603,6 +646,12 @@ async function startServer() {
       }
 
       const otpData = otpDoc.data()!;
+
+      // Ensure the OTP was requested for this specific account
+      if (otpData.targetUid && otpData.targetUid !== uid) {
+        return res.status(400).json({ error: "Invalid OTP session for this account." });
+      }
+
       const now = Date.now();
 
       if (otpData.expiresAt.toMillis() < now) {
