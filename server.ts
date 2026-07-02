@@ -174,12 +174,18 @@ async function startServer() {
       const brevoApiKey = process.env.BREVO_API_KEY;
       const fromEmail = process.env.FROM_EMAIL;
       const fromName = process.env.FROM_NAME || "Sumora";
+      
+      console.log(`[OTP Request] Preparing to send OTP via Brevo...`);
+      console.log(`[OTP Request] BREVO_API_KEY Loaded: ${!!brevoApiKey}`);
+      console.log(`[OTP Request] FROM_EMAIL Loaded: ${fromEmail || 'NOT SET'}`);
+      console.log(`[OTP Request] FROM_NAME Loaded: ${fromName}`);
 
       if (!brevoApiKey || !fromEmail) {
         console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
         return res.json({ success: true, message: "OTP processed (check server logs in dev mode)." });
       }
 
+      console.log(`[OTP Request] Sending fetch request to api.brevo.com...`);
       const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: {
@@ -203,17 +209,27 @@ async function startServer() {
         })
       });
 
+      console.log(`[OTP Request] Brevo API Response Status: ${emailResponse.status} ${emailResponse.statusText}`);
+
       if (!emailResponse.ok) {
         const errData = await emailResponse.text();
-        console.error("[Brevo] Email send failed:", errData);
+        console.error(`[Brevo API Error] Status: ${emailResponse.status}, Response: ${errData}`);
         otpRateLimit.delete(email);
-        return res.status(500).json({ error: "Failed to send OTP email. Please try again." });
+        return res.status(500).json({ error: "Failed to send OTP email. Please try again.", details: errData, status: emailResponse.status });
       }
 
+      const responseData = await emailResponse.text();
+      console.log(`[Auth API] OTP successfully sent to ${email} via Brevo. Brevo Response: ${responseData}`);
       return res.json({ success: true, message: "OTP sent successfully to your email." });
+
     } catch (err: any) {
-      console.error("[OTP Request Error]", err);
-      return res.status(500).json({ error: "Internal server error while requesting OTP." });
+      console.error("[OTP Request Error] Fatal Exception in /api/auth/request-otp:", err);
+      // Send the stack trace or message back for debugging in Production UI
+      return res.status(500).json({ 
+        error: "Internal server error while requesting OTP.", 
+        details: err?.message || String(err),
+        stack: err?.stack || "No stack trace"
+      });
     }
   });
 

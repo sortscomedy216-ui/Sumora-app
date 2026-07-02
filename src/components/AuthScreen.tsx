@@ -137,7 +137,12 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
       }
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to request OTP');
+      if (!response.ok) {
+        let errMessage = data.error || 'Failed to request OTP';
+        if (data.details) errMessage += ` | Details: ${data.details}`;
+        if (data.stack) errMessage += ` | Stack: ${data.stack}`;
+        throw new Error(errMessage);
+      }
       
       setMode('signup_otp');
     } catch (err: any) {
