@@ -428,8 +428,16 @@ export default function ProfileTab({
       setAuthLoading(false);
       setIsCheckingUser(false);
     };
+    const handleBrowserClosed = () => {
+      setAuthLoading(false);
+      setIsCheckingUser(false);
+    };
     window.addEventListener('oauth-flow-finished', handleOauthFinished);
-    return () => window.removeEventListener('oauth-flow-finished', handleOauthFinished);
+    window.addEventListener('oauth-browser-closed', handleBrowserClosed);
+    return () => {
+      window.removeEventListener('oauth-flow-finished', handleOauthFinished);
+      window.removeEventListener('oauth-browser-closed', handleBrowserClosed);
+    };
   }, []);
 
   const handleGoogleLogin = async () => {
@@ -479,21 +487,17 @@ export default function ProfileTab({
       
       if (isMobileApk) {
         console.log('[Native Google Sign-In] Redirecting to backend OAuth page:', authUrl);
-        
-        const browserListener = await Browser.addListener('browserFinished', () => {
-          console.log('[Native Google Sign-In] User closed the browser.');
-          setAuthLoading(false);
-          setIsCheckingUser(false);
-          browserListener.remove();
-        });
+        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `[ProfileTab] Calling Browser.open(${authUrl})...` }));
         
         await Browser.open({ url: authUrl });
+        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `[ProfileTab] Browser.open() completed` }));
       } else {
         console.log('[Web Google Sign-In] Redirecting to OAuth login:', authUrl);
         window.location.href = authUrl;
       }
     } catch (err: any) {
       console.error('[Google Sign-In] Auth failed:', err);
+      window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `[ProfileTab] Browser.open() failed: ${err?.message || String(err)}` }));
       setLoginError(`Google Sign-In Error: ${err?.message || String(err)}`);
       setAuthLoading(false);
       setIsCheckingUser(false);

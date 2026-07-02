@@ -189,6 +189,23 @@ export default function App() {
   const [authSheetAction, setAuthSheetAction] = useState<'like' | 'save' | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  
+  // Tracing logs for debugging Android OAuth flow
+  const [tracingLogs, setTracingLogs] = useState<string[]>([]);
+  
+  useEffect(() => {
+    const handleTrace = (e: Event) => {
+      const msg = (e as CustomEvent).detail;
+      setTracingLogs(prev => [...prev, `${new Date().toISOString().split('T')[1].substring(0,12)} - ${msg}`]);
+    };
+    window.addEventListener('runtime-trace', handleTrace);
+    return () => window.removeEventListener('runtime-trace', handleTrace);
+  }, []);
+  
+  const addTrace = (msg: string) => {
+    console.log('[Runtime Trace]', msg);
+    window.dispatchEvent(new CustomEvent('runtime-trace', { detail: msg }));
+  };
 
   // Pull to refresh states
   const [pullY, setPullY] = useState(0);
@@ -274,55 +291,79 @@ export default function App() {
   useEffect(() => {
     const handleDeepLink = async (urlStr: string) => {
       console.log('[AppUrlOpen] Received deep link:', urlStr);
-      if (urlStr.includes('auth?token=')) {
+      window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `appUrlOpen fired with: ${urlStr}` }));
+      
+      try {
+        let token: string | null = null;
+        
         try {
-          let token: string | null = null;
-          try {
-            const url = new URL(urlStr);
-            token = url.searchParams.get('token');
-          } catch (e) {
-            console.log('[AppUrlOpen] new URL() parsing failed, falling back to regex.');
-            const tokenMatch = urlStr.match(/[?&]token=([^&]+)/);
-            token = tokenMatch ? tokenMatch[1] : null;
+          const parsedUrl = new URL(urlStr);
+          // Check if it's our auth callback (e.g. in.vedoworld.sumora://auth?token=...)
+          if (parsedUrl.searchParams.has('token')) {
+            token = parsedUrl.searchParams.get('token');
+          } else if (parsedUrl.hash.includes('token=')) {
+            const hashParams = new URLSearchParams(parsedUrl.hash.replace('#', '?'));
+            token = hashParams.get('token');
           }
-
-          if (token) {
-            console.log('[AppUrlOpen] Token extracted successfully.');
-            try {
-              await Browser.close();
-              console.log('[AppUrlOpen] Closed browser.');
-            } catch (e) {
-              console.log('[AppUrlOpen] Browser close ignored or failed.');
-            }
-            try {
-              console.log('[AppUrlOpen] signInWithCustomToken started...');
-              setLoginLoading(true);
-              if (auth) {
-                await signInWithCustomToken(auth, token);
-                console.log('[AppUrlOpen] signInWithCustomToken success!');
-                setShowLoginBottomSheet(false);
-                setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
-                console.log('[AppUrlOpen] Navigation to Home complete.');
-                const toastEvent = new CustomEvent('show-in-app-notification', {
-                  detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
-                });
-                window.dispatchEvent(toastEvent);
-                requestPushPermissionAndRegister();
-              }
-            } catch (e) {
-              console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
-              setLoginError('Failed to sign in via Server OAuth flow.');
-            } finally {
-              setLoginLoading(false);
-              console.log('[AppUrlOpen] Loading finished.');
-              window.dispatchEvent(new Event('oauth-flow-finished'));
-            }
-          } else {
-            console.error('[AppUrlOpen] Token was missing in the parsed URL.');
-          }
-        } catch (err) {
-          console.error('[AppUrlOpen] Failed to process URL:', err);
+        } catch (e) {
+          console.log('[AppUrlOpen] new URL() parsing failed, falling back to regex.');
         }
+
+        if (!token) {
+          const tokenMatch = urlStr.match(/[?&#]token=([^&#]+)/);
+          token = tokenMatch ? tokenMatch[1] : null;
+        }
+
+        if (token) {
+          console.log('[AppUrlOpen] Token extracted successfully.');
+          window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Token extracted successfully` }));
+          
+          // Lock the OAuth flow state so browserFinished doesn't cancel loading
+          (window as any).isOAuthHandling = true;
+
+          // Fire and forget Browser.close() so it NEVER blocks sign in
+          Browser.close().then(() => {
+            console.log('[AppUrlOpen] Closed browser.');
+            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Browser.close() executed` }));
+          }).catch((e) => {
+            console.log('[AppUrlOpen] Browser close ignored or failed.');
+            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Browser.close() failed/ignored: ${String(e)}` }));
+          });
+
+          try {
+            console.log('[AppUrlOpen] signInWithCustomToken started...');
+            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Calling signInWithCustomToken...` }));
+            setLoginLoading(true);
+            if (auth) {
+              await signInWithCustomToken(auth, token);
+              console.log('[AppUrlOpen] signInWithCustomToken success!');
+              window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `signInWithCustomToken success!` }));
+              setShowLoginBottomSheet(false);
+              setActiveTab('home'); // Rule: Navigation always goes to the Home screen after successful login
+              console.log('[AppUrlOpen] Navigation to Home complete.');
+              const toastEvent = new CustomEvent('show-in-app-notification', {
+                detail: { title: 'Login Successful', message: 'Welcome to Sumora!' }
+              });
+              window.dispatchEvent(toastEvent);
+              requestPushPermissionAndRegister();
+            }
+          } catch (e) {
+            console.error('[AppUrlOpen] Failed to sign in with custom token:', e);
+            window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `signInWithCustomToken failed: ${String(e)}` }));
+            setLoginError('Failed to sign in via Server OAuth flow.');
+          } finally {
+            setLoginLoading(false);
+            (window as any).isOAuthHandling = false;
+            console.log('[AppUrlOpen] Loading finished.');
+            window.dispatchEvent(new Event('oauth-flow-finished'));
+          }
+        } else {
+          console.error('[AppUrlOpen] Token was missing in the parsed URL.');
+          window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Token missing in URL` }));
+        }
+      } catch (err) {
+        console.error('[AppUrlOpen] Failed to process URL:', err);
+        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Failed to process URL: ${String(err)}` }));
       }
     };
 
@@ -330,18 +371,40 @@ export default function App() {
     CapApp.getLaunchUrl().then((launchData) => {
       if (launchData && launchData.url) {
         console.log('[AppUrlOpen] Found launch URL on startup:', launchData.url);
+        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `getLaunchUrl found: ${launchData.url}` }));
         handleDeepLink(launchData.url);
       }
     }).catch(err => console.error('[AppUrlOpen] Error getting launch URL:', err));
 
     // 2. Listen for URLs while app is running (Warm Start)
+    window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Registering appUrlOpen listener` }));
     const listener = CapApp.addListener('appUrlOpen', async (data) => {
       handleDeepLink(data.url);
     });
     
+    // 3. Register global browserFinished listener ONLY ONCE
+    window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `Registering browserFinished listener` }));
+    const browserListener = Browser.addListener('browserFinished', () => {
+      console.log('[Browser] User closed browser');
+      window.dispatchEvent(new CustomEvent('runtime-trace', { detail: 'Global browserFinished event fired' }));
+      if (!(window as any).isOAuthHandling) {
+        window.dispatchEvent(new Event('oauth-browser-closed'));
+      }
+    });
+
     return () => {
       listener.then(l => l.remove());
+      browserListener.then(l => l.remove());
     };
+  }, []);
+
+  // Listen for Browser close to reset loading state
+  useEffect(() => {
+    const handleBrowserClosed = () => {
+      setLoginLoading(false);
+    };
+    window.addEventListener('oauth-browser-closed', handleBrowserClosed);
+    return () => window.removeEventListener('oauth-browser-closed', handleBrowserClosed);
   }, []);
 
   // Web fallback interceptor for Server-Side Google OAuth Login (when redirect returns to browser)
@@ -1243,6 +1306,7 @@ export default function App() {
     if (isRealFirebase && auth) {
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
         console.log("[Auth] Firebase Auth state changed:", firebaseUser ? `User ID ${firebaseUser.uid}` : "No user");
+        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `onAuthStateChanged: ${firebaseUser ? firebaseUser.uid : 'null'}` }));
         // Clean up previous admin listener if any
         if (unsubscribeAdmin) {
           unsubscribeAdmin();
@@ -2939,16 +3003,13 @@ export default function App() {
                     if (isMobileApk) {
                       try {
                         console.log('[Native Google Sign-In] Redirecting to Web Portal OAuth page:', authUrl);
-                        
-                        const browserListener = await Browser.addListener('browserFinished', () => {
-                          console.log('[Native Google Sign-In] User closed the browser.');
-                          setLoginLoading(false);
-                          browserListener.remove();
-                        });
+                        addTrace(`Calling Browser.open(${authUrl})...`);
                         
                         await Browser.open({ url: authUrl });
+                        addTrace('Browser.open() completed');
                       } catch (err: any) {
                         console.error('[Native Google Sign-In] Browser open failed:', err);
+                        addTrace(`Browser.open() failed: ${err?.message || String(err)}`);
                         setLoginError(`OAuth Redirect Error: ${err?.message || String(err)}`);
                         setLoginLoading(false);
                       }
@@ -2987,6 +3048,26 @@ export default function App() {
           </>
         )}
       </AnimatePresence>
+
+      {/* Tracing Logs UI */}
+      {tracingLogs.length > 0 && (
+        <div className="fixed top-0 left-0 right-0 p-2 z-[9999] pointer-events-none">
+          <div className="bg-black/80 backdrop-blur-md rounded-lg p-3 text-[10px] font-mono text-green-400 space-y-1 max-h-[50vh] overflow-y-auto border border-zinc-800 shadow-2xl pointer-events-auto">
+            <div className="flex justify-between items-center mb-2 pb-2 border-b border-zinc-800">
+              <span className="font-bold text-white">OAuth Trace</span>
+              <button 
+                onClick={() => setTracingLogs([])}
+                className="text-zinc-400 hover:text-white px-2 py-1 rounded bg-zinc-800"
+              >
+                Clear
+              </button>
+            </div>
+            {tracingLogs.map((log, i) => (
+              <div key={i} className="break-all">{log}</div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
