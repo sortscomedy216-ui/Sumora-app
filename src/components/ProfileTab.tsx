@@ -1398,22 +1398,13 @@ export default function ProfileTab({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="flex flex-col w-full max-w-lg mx-auto text-left relative"
+            className="flex flex-col w-full max-w-lg mx-auto text-left relative -mt-4"
           >
-            {/* Header: Username and Menu */}
-            <div className="flex items-center justify-between mb-6 px-4">
+            {/* Header: Username */}
+            <div className="flex items-center justify-between mb-4 px-4">
               <h2 className="text-xl font-bold text-white flex items-center gap-1 font-sans">
-                {dbUserProfile?.username || currentUser.displayName || 'user'} <span className="text-xs ml-1">▼</span>
+                {dbUserProfile?.username || currentUser.displayName || 'user'} <span className="text-xs ml-1 opacity-50">▼</span>
               </h2>
-              <div className="flex gap-4 items-center">
-                <div className="w-6 h-6 border-2 border-white rounded-full flex items-center justify-center font-bold text-xs select-none">@</div>
-                {/* Simulated Menu Icon */}
-                <div className="flex flex-col gap-1 w-5 justify-center cursor-pointer">
-                  <div className="h-0.5 bg-white w-full rounded"></div>
-                  <div className="h-0.5 bg-white w-full rounded"></div>
-                  <div className="h-0.5 bg-white w-full rounded"></div>
-                </div>
-              </div>
             </div>
 
             {/* Profile Image and Stats */}

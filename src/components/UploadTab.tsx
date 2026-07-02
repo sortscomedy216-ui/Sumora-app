@@ -487,7 +487,7 @@ export default function UploadTab({
                   
                   {/* Dynamic Autocomplete Suggestions (Dropdown list when typing) */}
                   {tagInput.trim() && (
-                    <div className="absolute bottom-full left-0 right-0 z-20 mb-1.5 bg-zinc-950 border border-zinc-850 rounded-2xl p-2.5 max-h-52 overflow-y-auto shadow-2xl flex flex-col gap-1.5">
+                    <div className="absolute bottom-full left-0 right-0 z-20 mb-1.5 bg-zinc-950 border border-zinc-850 rounded-2xl p-2.5 max-h-52 overflow-y-auto shadow-2xl flex flex-col-reverse gap-1.5">
                       {/* Manual Entry suggestion option */}
                       <button
                         type="button"
@@ -504,7 +504,7 @@ export default function UploadTab({
 
                       {/* Matching suggestions found in backend database */}
                       {matchingSuggestions.length > 0 && (
-                        <div className="border-t border-zinc-900 pt-1.5">
+                        <div className="border-b border-zinc-900 pb-1.5">
                           <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider px-2 mb-1">
                             Matching Suggestions
                           </div>
