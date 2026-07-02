@@ -10,17 +10,13 @@ interface AuthScreenProps {
   onLoginSuccess: () => void;
 }
 
-type AuthMode = 'login' | 'signup_username' | 'signup_password' | 'signup_email' | 'signup_otp' | 'forgot_password_request' | 'forgot_password_verify' | 'choose_account';
+type AuthMode = 'login' | 'signup_username' | 'signup_password' | 'signup_email' | 'signup_otp' | 'forgot_password_request' | 'forgot_password_verify';
 
 export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Available accounts when multiple exist for an email
-  const [availableAccounts, setAvailableAccounts] = useState<{username: string, displayName: string, photoURL: string}[]>([]);
-  const [pendingAction, setPendingAction] = useState<'login' | 'forgot_password'>('login');
 
   // Login State
   const [loginIdentifier, setLoginIdentifier] = useState('');
@@ -119,13 +115,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
         throw new Error(data.error || 'Login failed');
       }
 
-      if (data.multipleAccounts) {
-        setAvailableAccounts(data.accounts);
-        setPendingAction('login');
-        setMode('choose_account');
-        return;
-      }
-
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
         onLoginSuccess();
@@ -148,7 +137,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
       const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/request-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: signupEmail })
+        body: JSON.stringify({ email: signupEmail, isSignup: true })
       });
       
       const contentType = response.headers.get("content-type");
@@ -229,13 +218,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
       if (!response.ok) {
         throw new Error(data.error || 'Failed to request reset code');
       }
-
-      if (data.multipleAccounts) {
-        setAvailableAccounts(data.accounts);
-        setPendingAction('forgot_password');
-        setMode('choose_account');
-        return;
-      }
       
       setForgotPasswordHint(data.emailHint || '');
       setMode('forgot_password_verify');
@@ -277,73 +259,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleSelectAccount = (username: string) => {
-    if (pendingAction === 'login') {
-      setLoginIdentifier(username);
-      // Wait for state to update, then call handleLogin
-      // Since handleLogin uses state, we can't just call it immediately because setState is async
-      // Better to trigger a re-render and a useEffect? Or we can just pass the identifier to handleLogin directly if we refactor it.
-      // Easiest is to set mode back to login, prepopulate the username, and the user just clicks "Log In" again.
-      setMode('login');
-    } else {
-      setForgotPasswordIdentifier(username);
-      setMode('forgot_password_request');
-      // Similar here, they just have to click the button again, or we can auto-submit.
-      // Auto-submit is better, let's just do it directly.
-    }
-  };
-
-  const autoSubmitLogin = async (username: string) => {
-    setLoginIdentifier(username);
-    setError(null);
-    setLoading(true);
-    try {
-      const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: username, password: loginPassword })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Login failed');
-      if (data.customToken) {
-        await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
-      }
-    } catch (err: any) {
-      setError(err.message);
-      setMode('login');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const autoSubmitForgotPassword = async (username: string) => {
-    setForgotPasswordIdentifier(username);
-    setError(null);
-    setLoading(true);
-    try {
-      const response = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/auth/forgot-password/request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: username })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to request reset code');
-      setForgotPasswordHint(data.emailHint || '');
-      setMode('forgot_password_verify');
-    } catch (err: any) {
-      setError(err.message);
-      setMode('forgot_password_request');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const onAccountSelect = (username: string) => {
-    if (pendingAction === 'login') autoSubmitLogin(username);
-    else autoSubmitForgotPassword(username);
   };
 
   const [showPassword, setShowPassword] = useState(false);
@@ -697,49 +612,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
           </motion.div>
         )}
 
-        {mode === 'choose_account' && (
-          <motion.div
-            key="choose_account"
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
-            className="flex-1 flex flex-col h-full bg-[#121212]"
-          >
-            {renderHeader('Choose account', () => { setError(null); setMode(pendingAction === 'login' ? 'login' : 'forgot_password_request'); })}
-            <div className="flex-1 px-6 pt-4">
-              <h2 className="text-2xl font-bold mb-2">Multiple accounts found</h2>
-              <p className="text-zinc-400 text-sm mb-6">
-                The email address is linked to multiple accounts. Please select the account you want to access.
-              </p>
-              
-              <div className="space-y-3">
-                {availableAccounts.map((account) => (
-                  <button
-                    key={account.username}
-                    onClick={() => onAccountSelect(account.username)}
-                    disabled={loading}
-                    className="w-full flex items-center p-4 bg-black border border-zinc-800 hover:border-zinc-500 rounded-xl transition-colors disabled:opacity-50 text-left"
-                  >
-                    <div className="w-12 h-12 rounded-full overflow-hidden bg-zinc-800 shrink-0 mr-4">
-                      {account.photoURL ? (
-                        <img src={account.photoURL} alt={account.username} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xl font-bold text-zinc-500">
-                          {account.username.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="font-bold text-white text-lg">{account.displayName || account.username}</div>
-                      <div className="text-zinc-500 text-sm">@{account.username}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              {error && <p className="text-red-500 text-sm mt-4 text-center">{error}</p>}
-            </div>
-          </motion.div>
-        )}
       </AnimatePresence>
     </div>
   );

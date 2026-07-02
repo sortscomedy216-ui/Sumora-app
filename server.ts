@@ -173,9 +173,21 @@ async function startServer() {
 
   app.post("/api/auth/request-otp", async (req, res): Promise<any> => {
     try {
-      const { email } = req.body;
+      const { email, isSignup } = req.body;
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ error: "Invalid email address provided." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+      const adminDb = getFirestore(firebaseAdminApp);
+
+      if (isSignup) {
+         const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
+         if (!existingEmail.empty) {
+            return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+         }
       }
 
       // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
@@ -191,10 +203,6 @@ async function startServer() {
       const expiresAt = new Date(now + 10 * 60 * 1000); // 10 minutes expiry
 
       // 3. Store OTP in Firestore 'otps' collection securely
-      if (!firebaseAdminApp) {
-        return res.status(500).json({ error: "Firebase Admin is not configured." });
-      }
-      const adminDb = getFirestore(firebaseAdminApp);
       await adminDb.collection("otps").doc(email).set({
         otp,
         expiresAt,
@@ -321,69 +329,69 @@ async function startServer() {
            return res.status(400).json({ error: "Username and password are required for signup." });
         }
         
+        const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
+        if (!existingEmail.empty) {
+           return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+        }
+
+        // Check if Firebase Auth has the email
         try {
-          await adminAuth.getUserByEmail(email);
-          return res.status(400).json({ error: "Email is already registered. Please log in." });
-        } catch (err: any) {
-          if (err.code === 'auth/user-not-found') {
-            const usernameRef = adminDb.collection("usernames").doc(username);
-            
-            // Check outside transaction for fast fail
-            const usernameSnap = await usernameRef.get();
-            if (usernameSnap.exists) {
-               return res.status(400).json({ error: "Username already taken." });
-            }
+           await adminAuth.getUserByEmail(email);
+           return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+        } catch (e: any) {
+           if (e.code !== 'auth/user-not-found') throw e;
+        }
 
-            // We do NOT pass email or password here to Firebase Auth.
-            // This bypasses Firebase Auth's "one email per account" limitation,
-            // allowing multiple usernames (accounts) to share the same email.
-            // We handle password hashing and email verification in our own Firestore 'users' collection.
-            const newUser = await adminAuth.createUser({});
-            uid = newUser.uid;
-            
-            try {
-              const salt = await bcrypt.genSalt(10);
-              const passwordHash = await bcrypt.hash(password, salt);
+        const usernameRef = adminDb.collection("usernames").doc(username);
+        
+        // Check outside transaction for fast fail
+        const usernameSnap = await usernameRef.get();
+        if (usernameSnap.exists) {
+           return res.status(400).json({ error: "Username already taken." });
+        }
 
-              await adminDb.runTransaction(async (t) => {
-                const usernameDoc = await t.get(usernameRef);
-                if (usernameDoc.exists) {
-                   throw new Error("USERNAME_TAKEN");
-                }
-                
-                const userRef = adminDb.collection("users").doc(uid);
-                
-                t.set(usernameRef, { uid });
-                t.set(userRef, {
-                  uid,
-                  username,
-                  email,
-                  passwordHash,
-                  emailVerified: true,
-                  displayName: username,
-                  photoURL: "",
-                  bio: "",
-                  createdAt: FieldValue.serverTimestamp(),
-                  updatedAt: FieldValue.serverTimestamp(),
-                  lastLoginAt: FieldValue.serverTimestamp(),
-                  accountStatus: "active",
-                  role: "user",
-                  hasSetCustomUsername: true,
-                  fcmToken: null,
-                  fcmTokenUpdatedAt: null,
-                  loginProvider: "password",
-                  appVersion: req.body.appVersion || "unknown",
-                  platform: req.body.platform || "web"
-                });
-              });
-            } catch (txnErr: any) {
-               // Rollback Auth User if username reservation fails
-               await adminAuth.deleteUser(uid);
-               return res.status(400).json({ error: "Username already taken." });
+        const newUser = await adminAuth.createUser({ email, password });
+        uid = newUser.uid;
+          
+        try {
+          const salt = await bcrypt.genSalt(10);
+          const passwordHash = await bcrypt.hash(password, salt);
+
+          await adminDb.runTransaction(async (t) => {
+            const usernameDoc = await t.get(usernameRef);
+            if (usernameDoc.exists) {
+               throw new Error("USERNAME_TAKEN");
             }
-          } else {
-            throw err;
-          }
+            
+            const userRef = adminDb.collection("users").doc(uid);
+            
+            t.set(usernameRef, { uid });
+            t.set(userRef, {
+              uid,
+              username,
+              email,
+              passwordHash,
+              emailVerified: true,
+              displayName: username,
+              photoURL: "",
+              bio: "",
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+              lastLoginAt: FieldValue.serverTimestamp(),
+              accountStatus: "active",
+              role: "user",
+              hasSetCustomUsername: true,
+              fcmToken: null,
+              fcmTokenUpdatedAt: null,
+              loginProvider: "password",
+              appVersion: req.body.appVersion || "unknown",
+              platform: req.body.platform || "web"
+            });
+          });
+        } catch (txnErr: any) {
+           // Rollback Auth User if username reservation fails
+           await adminAuth.deleteUser(uid);
+           return res.status(400).json({ error: "Username already taken." });
         }
       } else {
         return res.status(400).json({ error: "Invalid flow." });
@@ -424,24 +432,14 @@ async function startServer() {
         // 1. Try to find by email
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
-          return res.status(404).json({ error: "User not found." });
-        }
-        if (usersByEmail.size > 1) {
-          return res.json({
-            multipleAccounts: true,
-            accounts: usersByEmail.docs.map(doc => ({
-              username: doc.data().username,
-              photoURL: doc.data().photoURL,
-              displayName: doc.data().displayName
-            }))
-          });
+          return res.status(404).json({ error: "No account found with this email" });
         }
         userDocSnap = usersByEmail.docs[0];
       } else {
         // 2. Try to find by username
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
-          return res.status(404).json({ error: "User not found." });
+          return res.status(404).json({ error: "No username found" });
         }
         userDocSnap = usersByUsername.docs[0];
       }
@@ -495,23 +493,13 @@ async function startServer() {
       if (identifier.includes("@")) {
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
-          return res.status(404).json({ error: "User not found." });
-        }
-        if (usersByEmail.size > 1) {
-          return res.json({
-            multipleAccounts: true,
-            accounts: usersByEmail.docs.map(doc => ({
-              username: doc.data().username,
-              photoURL: doc.data().photoURL,
-              displayName: doc.data().displayName
-            }))
-          });
+          return res.status(404).json({ error: "No account found with this email" });
         }
         userDocSnap = usersByEmail.docs[0];
       } else {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
-           return res.status(404).json({ error: "User not found." });
+           return res.status(404).json({ error: "No username found" });
         }
         userDocSnap = usersByUsername.docs[0];
       }
@@ -616,16 +604,13 @@ async function startServer() {
       if (identifier.includes("@")) {
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
-          return res.status(404).json({ error: "User not found." });
-        }
-        if (usersByEmail.size > 1) {
-          return res.status(400).json({ error: "Multiple accounts found. Please use your username instead." });
+          return res.status(404).json({ error: "No account found with this email" });
         }
         userDocSnap = usersByEmail.docs[0];
       } else {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
-          return res.status(404).json({ error: "User not found." });
+          return res.status(404).json({ error: "No username found" });
         }
         userDocSnap = usersByUsername.docs[0];
       }
