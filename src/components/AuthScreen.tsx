@@ -343,7 +343,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
                 Create new account
               </button>
               <div className="flex items-center gap-1.5 mt-6 text-zinc-500 text-sm font-medium">
-                <span className="text-xl leading-none -mt-1">∞</span>
                 <span>vedoworld</span>
               </div>
             </div>
