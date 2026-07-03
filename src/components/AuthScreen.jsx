@@ -128,9 +128,7 @@ export default function AuthScreen({ onLoginSuccess }) {
         throw new Error(errMessage);
       }
       if (data.customToken) {
-        const { signInWithCustomToken: signInWithCustomToken2 } = await import("/node_modules/.vite/deps/firebase_auth.js?v=3d7a9198");
-        const { auth: auth2 } = await import("/src/firebase.ts");
-        await signInWithCustomToken2(auth2, data.customToken);
+        await signInWithCustomToken(auth, data.customToken);
         onLoginSuccess(data);
         return;
       }

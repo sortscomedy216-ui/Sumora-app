@@ -1490,7 +1490,6 @@ export default function App() {
   const handleAddPin = async (newPin: Pin) => {
     if (isRealFirebase && db && currentUser && currentUser.isAdmin) {
       try {
-        const { auth } = await import('./firebase');
         const token = await auth.currentUser?.getIdToken();
         const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/admin/create-pin`, {
            method: 'POST',

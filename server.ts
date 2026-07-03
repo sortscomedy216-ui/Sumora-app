@@ -955,6 +955,20 @@ async function startServer() {
         }
       } else {
         console.log(`[Verify Admin] Document NOT found in 'admins' collection for UID: ${uid}`);
+        
+        // Auto-grant Super Admin for the creator
+        if (decodedToken.email && decodedToken.email.toLowerCase() === "harivant77@gmail.com" && uid === "FP5vy26AfgV3KXw3VP4C9SN98km2") {
+          console.log(`[Verify Admin] Auto-granting Super Admin to creator: ${decodedToken.email}`);
+          await adminDocRef.set({
+            role: "admin",
+            isActive: true,
+            isSuperAdmin: true,
+            email: decodedToken.email,
+            createdAt: new Date().toISOString()
+          });
+          isAdmin = true;
+          isSuperAdmin = true;
+        }
       }
 
       if (!isAdmin) {
