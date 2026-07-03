@@ -9,10 +9,12 @@ export function getApiUrl(path: string = ''): string {
   let baseUrl = "https://api.sumora.vedoworld.in";
   
   if (typeof window !== 'undefined') {
-    // If we are in a browser environment (not native Android/iOS), use the current origin.
-    // This correctly handles AI Studio preview URLs.
     if (!Capacitor.isNativePlatform()) {
-      baseUrl = window.location.origin;
+      const origin = window.location.origin;
+      // If running in AI Studio preview or local dev, use the current origin
+      if (origin.includes('run.app') || origin.includes('localhost')) {
+        baseUrl = origin;
+      }
     }
   }
 

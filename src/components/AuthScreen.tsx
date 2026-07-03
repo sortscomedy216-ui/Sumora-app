@@ -5,6 +5,7 @@ import { collection, query, where, getDocs, limit } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { signInWithEmailAndPassword, signInWithCustomToken } from 'firebase/auth';
 import SumoraLogo from './SumoraLogo';
+import { getApiUrl } from '../utils/api';
 
 interface AuthScreenProps {
   onLoginSuccess: () => void;
@@ -33,11 +34,6 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
 
   // Username validation state
   const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
-
-  // Utility to resolve API URL
-  const getApiUrl = () => {
-    return "https://api.sumora.vedoworld.in";
-  };
 
   // Debounced username check
   useEffect(() => {
