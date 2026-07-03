@@ -6,9 +6,9 @@
 import { Capacitor } from '@capacitor/core';
 
 export function getApiUrl(path: string = ''): string {
-  let baseUrl = "https://api.sumora.vedoworld.in";
+  let baseUrl = import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in";
   
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !import.meta.env.VITE_API_URL) {
     if (!Capacitor.isNativePlatform()) {
       const origin = window.location.origin;
       // If running in AI Studio preview or local dev, use the current origin

@@ -1260,20 +1260,23 @@ export default function App() {
           let isAdmin = false;
           let isSuperAdmin = false;
 
-          if (isRealFirebase && db) {
-            try {
-              const adminDocRef = doc(db, 'admins', firebaseUser.uid);
-              const adminDocSnap = await getDoc(adminDocRef);
-              if (adminDocSnap.exists()) {
-                 const adminData = adminDocSnap.data();
-                 if (adminData?.role === 'admin' && adminData?.isActive === true) {
-                    isAdmin = true;
-                    isSuperAdmin = adminData?.isSuperAdmin === true;
-                 }
-              }
-            } catch (err) {
-               console.error("[Admin Verification] Error occurred:", err);
-            }
+          // Verify Admin Access via secure backend API
+          try {
+             const token = await firebaseUser.getIdToken();
+             const res = await fetch(`${getApiUrl('/api/auth/verify-admin')}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+             });
+             if (res.ok) {
+                const data = await res.json();
+                isAdmin = data.isAdmin;
+                isSuperAdmin = data.isSuperAdmin;
+             } else {
+                const errorData = await res.json().catch(() => ({}));
+                console.warn(`[Admin Verification] Server returned ${res.status}:`, errorData);
+             }
+          } catch (err: any) {
+             console.error("[Admin Verification] Error occurred. Stack trace:\n", err.stack || err);
           }
 
           const userObj: User = {
