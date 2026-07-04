@@ -55,11 +55,11 @@ jobs:
           VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL }}
         run: npm run build
 
-      - name: Setup Java 21
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
-          java-version: '21'
+          java-version: '17'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -116,7 +116,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew clean assembleDebug --no-build-cache
 
       - name: Print Android Debug Keystore Fingerprints (SHA-1 & SHA-256)
         run: |
