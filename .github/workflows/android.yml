@@ -64,10 +64,10 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install system dependencies for SVG conversion
+      - name: Install system dependencies for Image processing
         run: |
           sudo apt-get update
-          sudo apt-get install -y librsvg2-bin
+          sudo apt-get install -y librsvg2-bin imagemagick
 
       - name: Initialize Capacitor Android Project
         run: |
@@ -100,8 +100,29 @@ jobs:
             echo "Android directory already exists and is complete."
           fi
 
-      - name: Generate Professional App Icon Assets from SVG Logo
+      - name: Generate Professional App Icon Assets from Logo
         run: |
+          # Define layout sizes for standard android launcher icons
+          declare -A mipmap_sizes=(
+            ["mipmap-mdpi"]="48"
+            ["mipmap-hdpi"]="72"
+            ["mipmap-xhdpi"]="96"
+            ["mipmap-xxhdpi"]="144"
+            ["mipmap-xxxhdpi"]="192"
+          )
+          
+          for dir in "${!mipmap_sizes[@]}"; do
+            size="${mipmap_sizes[$dir]}"
+            target_dir="android/app/src/main/res/$dir"
+            echo "Generating launcher asset in $target_dir at ${size}x${size}px"
+            mkdir -p "$target_dir"
+            if [ -f "public/logo.png" ]; then
+              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher.png"
+              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher_round.png"
+              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher_foreground.png"
+            fi
+          done
+
           # Define layout sizes for standard android notification icons
           declare -A notif_icon_sizes=(
             ["drawable-mdpi"]="24"
@@ -116,16 +137,21 @@ jobs:
             target_dir="android/app/src/main/res/$dir"
             echo "Generating notification asset in $target_dir at ${size}x${size}px"
             mkdir -p "$target_dir"
-            rsvg-convert -w "$size" -h "$size" public/notification_icon.svg -o "$target_dir/ic_stat_notification.png"
+            if [ -f "public/notification_icon.svg" ]; then
+              rsvg-convert -w "$size" -h "$size" public/notification_icon.svg -o "$target_dir/ic_stat_notification.png" || true
+            fi
           done
 
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
-      - name: Fix Corrupt Gradle Wrapper
+      - name: Fix Corrupt Gradle Wrapper and Versions
         run: |
           mkdir -p android/gradle/wrapper
-          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.14.3/gradle/wrapper/gradle-wrapper.jar" -o android/gradle/wrapper/gradle-wrapper.jar
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.2.1/gradle/wrapper/gradle-wrapper.jar" -o android/gradle/wrapper/gradle-wrapper.jar
+          sed -i 's/8.14.3/8.2.1/g' android/gradle/wrapper/gradle-wrapper.properties || true
+          sed -i 's/8.13.0/8.2.1/g' android/build.gradle || true
+          sed -i 's/8.13.0/8.2.1/g' android/capacitor-cordova-android-plugins/build.gradle || true
 
       - name: Assemble Debug APK using Gradle
         run: |

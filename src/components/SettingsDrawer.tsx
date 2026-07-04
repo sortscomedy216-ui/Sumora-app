@@ -1419,7 +1419,7 @@ export default function SettingsDrawer({
               className="block bg-zinc-950 border border-zinc-900 hover:border-zinc-800 transition-colors rounded-xl p-4 group"
             >
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-400 group-hover:text-white transition-colors">
+                <div className="w-12 h-12 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-400 group-hover:text-white transition-colors">
                   <Mail className="w-4 h-4" strokeWidth={1.5} />
                 </div>
                 <div>
@@ -1964,7 +1964,7 @@ export default function SettingsDrawer({
               {/* Header */}
               <div id="full-doc-header" className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white">
                 <div className="flex items-center gap-2">
-                  <SumoraLogo className="w-9 h-9" />
+                  <SumoraLogo className="w-12 h-12" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
                     {currentSection === 'privacy_policy' ? 'Policy' : 
                      currentSection === 'terms' ? 'Terms' : 

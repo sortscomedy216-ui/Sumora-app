@@ -5,7 +5,7 @@ interface SumoraLogoProps {
   id?: string;
 }
 
-export default function SumoraLogo({ className = "w-28 h-28", id }: SumoraLogoProps) {
+export default function SumoraLogo({ className = "w-32 h-32", id }: SumoraLogoProps) {
   return (
     <div 
       id={id} 
