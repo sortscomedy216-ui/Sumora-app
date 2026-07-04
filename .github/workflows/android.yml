@@ -126,10 +126,10 @@ jobs:
             rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_round.png"
             
             # Adaptive foreground variant
-            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_foreground.png"
+            rsvg-convert -w "$size" -h "$size" public/logo_foreground.svg -o "$target_dir/ic_launcher_foreground.png"
             
             # Adaptive background variant (matching exactly to fullbleed red #FF0303 background)
-            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_background.png"
+            rsvg-convert -w "$size" -h "$size" public/logo_background.svg -o "$target_dir/ic_launcher_background.png"
           done
 
           # Define layout sizes for standard android notification icons

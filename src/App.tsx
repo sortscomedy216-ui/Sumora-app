@@ -139,12 +139,6 @@ export default function App() {
   // Custom Pins state (loaded from local state store)
   const [pins, setPins] = useState<Pin[]>([]);
   const [savedPinIds, setSavedPinIds] = useState<string[]>([]);
-  const [inAppToast, setInAppToast] = useState<{
-    title: string;
-    message: string;
-    imageUrl?: string;
-    postId?: string;
-  } | null>(null);
 
   // Session-uploaded pins state (kept in sessionStorage to clear when user closes the app)
   const [sessionUploadedPins, setSessionUploadedPins] = useState<Pin[]>(() => {
@@ -324,22 +318,6 @@ export default function App() {
         if (change.type === 'added') {
           const data = change.doc.data();
           const createdAt = data.createdAt?.toDate ? data.createdAt.toDate() : null;
-          
-          // Only fire for notifications created after the user booted the application
-          if (createdAt && createdAt.getTime() > appLoadTime.getTime() - 5000) {
-            console.log("[Notification Listener] Live alert fetched!", data);
-
-            // Dispatch custom event to trigger beautiful in-app toast (no native browser prompts/popups)
-            const toastEvent = new CustomEvent('show-in-app-notification', {
-              detail: {
-                title: data.title,
-                message: data.message,
-                imageUrl: data.imageUrl,
-                postId: data.postId
-              }
-            });
-            window.dispatchEvent(toastEvent);
-          }
         }
       });
     }, (err) => {
@@ -347,29 +325,6 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
-
-  // Bind custom listener for in-app toast alerts
-  useEffect(() => {
-    const handleToastEvent = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      if (customEvent && customEvent.detail) {
-        setInAppToast(customEvent.detail);
-        
-        // Auto-dismiss in-app toast after 6 seconds
-        setTimeout(() => {
-          setInAppToast(prev => {
-            if (prev && prev.title === customEvent.detail.title && prev.message === customEvent.detail.message) {
-              return null;
-            }
-            return prev;
-          });
-        }, 6000);
-      }
-    };
-
-    window.addEventListener('show-in-app-notification', handleToastEvent);
-    return () => window.removeEventListener('show-in-app-notification', handleToastEvent);
   }, []);
 
   // Load custom categories from localStorage or dynamic storage
@@ -2574,85 +2529,6 @@ export default function App() {
               </div>
             </motion.div>
           </div>
-        )}
-      </AnimatePresence>
-
-      {/* 8. IN-APP FLOATING NOTIFICATION TOAST */}
-      <AnimatePresence>
-        {inAppToast && (
-          <motion.div
-            initial={{ opacity: 0, y: -80, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -40, scale: 0.95 }}
-            transition={{ type: "spring", damping: 25, stiffness: 350 }}
-            className="fixed top-4 left-4 right-4 md:left-auto md:right-4 md:w-96 bg-zinc-950 border border-zinc-850 shadow-2xl rounded-2xl p-4 z-[9999] flex items-start gap-3 cursor-pointer select-none"
-            onClick={() => {
-              if (inAppToast.postId) {
-                // Find and load the pin details modal
-                const matchedPin = pins.find(p => p.id === inAppToast.postId);
-                if (matchedPin) {
-                  setSelectedPin(matchedPin);
-                  setPinHistory([matchedPin]);
-                } else {
-                  // Fallback: manually fetch and trigger open
-                  const dummyPin: Pin = {
-                    id: inAppToast.postId,
-                    title: inAppToast.title,
-                    description: inAppToast.message,
-                    imageUrl: inAppToast.imageUrl || "/logo.png",
-                    thumbnailUrl: inAppToast.imageUrl || "/logo.png",
-                    category: "General",
-                    aspectRatio: "aspect-[2/3]",
-                    tags: [],
-                    author: { name: "Broadcaster", avatar: "/logo.png" },
-                    likesCount: 0,
-                    comments: [],
-                    createdAt: new Date().toISOString()
-                  };
-                  setSelectedPin(dummyPin);
-                  setPinHistory([dummyPin]);
-                }
-              }
-              setInAppToast(null);
-            }}
-          >
-            {inAppToast.imageUrl ? (
-              <img
-                src={inAppToast.imageUrl}
-                alt="Notification thumbnail"
-                referrerPolicy="no-referrer"
-                className="w-12 h-12 object-cover rounded-xl border border-zinc-850 shrink-0"
-              />
-            ) : (
-              <div className="w-12 h-12 bg-zinc-900 flex items-center justify-center rounded-xl border border-zinc-850 text-red-500 shrink-0">
-                <Bell className="w-5 h-5" />
-              </div>
-            )}
-            
-            <div className="flex-1 min-w-0 pr-2">
-              <h4 className="text-sm font-bold text-zinc-100 truncate">
-                {inAppToast.title}
-              </h4>
-              <p className="text-xs text-zinc-400 mt-1 line-clamp-2 leading-relaxed">
-                {inAppToast.message}
-              </p>
-              {inAppToast.postId && (
-                <span className="inline-block text-[10px] font-bold text-red-500 font-mono mt-1.5 hover:underline">
-                  TAP TO VIEW PIN →
-                </span>
-              )}
-            </div>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setInAppToast(null);
-              }}
-              className="p-1 hover:bg-zinc-900 rounded-full text-zinc-500 hover:text-zinc-300 transition-all border border-transparent outline-none cursor-pointer self-start"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </motion.div>
         )}
       </AnimatePresence>
 

@@ -4,7 +4,11 @@
 	"webDir": "dist",
 	"plugins": {
 		"PushNotifications": {
-			"presentationOptions": []
+			"presentationOptions": [
+				"badge",
+				"sound",
+				"alert"
+			]
 		}
 	}
 }
