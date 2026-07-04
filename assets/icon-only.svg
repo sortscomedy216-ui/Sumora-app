@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+
+  <defs>
+    <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6A35FF"/>
+      <stop offset="100%" stop-color="#B97EFF"/>
+    </linearGradient>
+
+    <linearGradient id="sGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF2D90"/>
+      <stop offset="100%" stop-color="#E30067"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Red Background -->
+  <rect width="512" height="512" rx="96" fill="#E53935"/>
+
+  <!-- Purple -->
+  <circle cx="256" cy="256" r="236" fill="url(#purpleGrad)"/>
+
+  <!-- Yellow -->
+  <circle cx="256" cy="256" r="192" fill="#FFD54A"/>
+
+  <!-- White -->
+  <circle cx="256" cy="256" r="170" fill="#FFFFFF"/>
+
+  <!-- Custom S (Thoda Niche + Thoda Bada) -->
+  <path
+    fill="url(#sGrad)"
+    transform="translate(-14,-4) translate(256 256) scale(1.13) translate(-256 -256)"
+    d="
+      M300 124
+      C262 114 220 125 196 151
+      C176 173 174 201 188 223
+      C202 243 225 256 261 265
+      C311 278 330 290 330 315
+      C330 343 306 361 272 361
+      C241 361 216 347 202 323
+      C194 311 181 307 169 313
+      C157 319 154 333 162 345
+      C181 377 220 396 272 396
+      C339 396 373 363 373 314
+      C373 272 345 246 286 233
+      C241 223 221 212 221 193
+      C221 175 238 163 266 163
+      C297 163 319 178 331 203
+      C337 216 351 220 363 214
+      C375 208 379 194 373 181
+      C358 149 333 130 300 124
+      Z"/>
+
+</svg>

@@ -120,16 +120,16 @@ jobs:
             mkdir -p "$target_dir"
             
             # Standard square/squircle icon
-            rsvg-convert -w "$size" -h "$size" logo.svg -o "$target_dir/ic_launcher.png"
+            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher.png"
             
             # Round icon variant
-            rsvg-convert -w "$size" -h "$size" logo.svg -o "$target_dir/ic_launcher_round.png"
+            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_round.png"
             
             # Adaptive foreground variant
-            rsvg-convert -w "$size" -h "$size" logo_foreground.svg -o "$target_dir/ic_launcher_foreground.png"
+            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_foreground.png"
             
             # Adaptive background variant (matching exactly to fullbleed red #FF0303 background)
-            rsvg-convert -w "$size" -h "$size" logo_background.svg -o "$target_dir/ic_launcher_background.png"
+            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_background.png"
           done
 
       - name: Sync Web Code into Capacitor Android Client
