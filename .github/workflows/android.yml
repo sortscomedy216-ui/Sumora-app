@@ -102,6 +102,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.2.1'
+          cache-disabled: true
 
       - name: Fix Corrupt Gradle Wrapper and Versions
         run: |
