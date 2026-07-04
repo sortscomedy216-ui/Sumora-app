@@ -132,6 +132,23 @@ jobs:
             rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_background.png"
           done
 
+          # Define layout sizes for standard android notification icons
+          declare -A notif_icon_sizes=(
+            ["drawable-mdpi"]="24"
+            ["drawable-hdpi"]="36"
+            ["drawable-xhdpi"]="48"
+            ["drawable-xxhdpi"]="72"
+            ["drawable-xxxhdpi"]="96"
+          )
+          
+          for dir in "${!notif_icon_sizes[@]}"; do
+            size="${notif_icon_sizes[$dir]}"
+            target_dir="android/app/src/main/res/$dir"
+            echo "Generating notification asset in $target_dir at ${size}x${size}px"
+            mkdir -p "$target_dir"
+            rsvg-convert -w "$size" -h "$size" public/notification_icon.svg -o "$target_dir/ic_stat_notification.png"
+          done
+
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
