@@ -175,6 +175,16 @@ async function setupPushListeners() {
     await PushNotifications.addListener('pushNotificationReceived', (notification) => {
       try {
         console.log('[PushNotifications] Notification received in foreground:', notification);
+        const data = notification.data || {};
+        const toastEvent = new CustomEvent('show-in-app-notification', {
+          detail: {
+            title: notification.title || data.title || "New Notification",
+            message: notification.body || data.message || "",
+            imageUrl: data.imageUrl || "",
+            postId: data.postId || ""
+          }
+        });
+        window.dispatchEvent(toastEvent);
       } catch (err: any) {
         console.error("CRASH_POINT executing pushNotificationReceived callback:", err?.message || err);
       }
