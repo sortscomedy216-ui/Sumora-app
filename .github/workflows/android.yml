@@ -124,13 +124,18 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2.1'
+
       - name: Fix Corrupt Gradle Wrapper and Versions
         run: |
-          mkdir -p android/gradle/wrapper
-          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.2.1/gradle/wrapper/gradle-wrapper.jar" -o android/gradle/wrapper/gradle-wrapper.jar
-          sed -i 's/8.14.3/8.2.1/g' android/gradle/wrapper/gradle-wrapper.properties || true
-          sed -i 's/8.13.0/8.2.1/g' android/build.gradle || true
-          sed -i 's/8.13.0/8.2.1/g' android/capacitor-cordova-android-plugins/build.gradle || true
+          cd android
+          gradle wrapper --gradle-version 8.2.1
+          sed -i 's/8.14.3/8.2.1/g' gradle/wrapper/gradle-wrapper.properties || true
+          sed -i 's/8.13.0/8.2.1/g' build.gradle || true
+          sed -i 's/8.13.0/8.2.1/g' capacitor-cordova-android-plugins/build.gradle || true
 
       - name: Assemble Debug APK using Gradle
         run: |
