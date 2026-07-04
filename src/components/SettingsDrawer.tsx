@@ -1964,7 +1964,7 @@ export default function SettingsDrawer({
               {/* Header */}
               <div id="full-doc-header" className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white">
                 <div className="flex items-center gap-2">
-                  <SumoraLogo className="w-7 h-7" />
+                  <SumoraLogo className="w-9 h-9" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
                     {currentSection === 'privacy_policy' ? 'Policy' : 
                      currentSection === 'terms' ? 'Terms' : 

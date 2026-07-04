@@ -24,7 +24,7 @@ export default function Splash({ onComplete }: SplashProps) {
         className="text-center flex flex-col items-center z-10"
       >
         <div>
-          <SumoraLogo className="w-32 h-32 md:w-40 md:h-40 drop-shadow-2xl shadow-zinc-500/10" />
+          <SumoraLogo className="w-40 h-40 md:w-48 md:h-48 drop-shadow-2xl shadow-zinc-500/10" />
         </div>
 
         <h1

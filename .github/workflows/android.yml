@@ -122,15 +122,10 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
-      - name: Fix Gradle Wrapper (Workaround for Corrupted Jar)
-        run: |
-          cd android
-          gradle wrapper --gradle-version 8.2.1
-          chmod +x gradlew
-
       - name: Assemble Debug APK using Gradle
         run: |
           cd android
+          chmod +x gradlew
           ./gradlew assembleDebug
 
       - name: Print Android Debug Keystore Fingerprints (SHA-1 & SHA-256)
