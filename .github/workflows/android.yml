@@ -100,29 +100,8 @@ jobs:
             echo "Android directory already exists and is complete."
           fi
 
-      - name: Generate Professional App Icon Assets from Logo
+      - name: Generate Professional App Notification Asset
         run: |
-          # Define layout sizes for standard android launcher icons
-          declare -A mipmap_sizes=(
-            ["mipmap-mdpi"]="48"
-            ["mipmap-hdpi"]="72"
-            ["mipmap-xhdpi"]="96"
-            ["mipmap-xxhdpi"]="144"
-            ["mipmap-xxxhdpi"]="192"
-          )
-          
-          for dir in "${!mipmap_sizes[@]}"; do
-            size="${mipmap_sizes[$dir]}"
-            target_dir="android/app/src/main/res/$dir"
-            echo "Generating launcher asset in $target_dir at ${size}x${size}px"
-            mkdir -p "$target_dir"
-            if [ -f "public/logo.png" ]; then
-              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher.png"
-              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher_round.png"
-              convert public/logo.png -resize ${size}x${size} "$target_dir/ic_launcher_foreground.png"
-            fi
-          done
-
           # Define layout sizes for standard android notification icons
           declare -A notif_icon_sizes=(
             ["drawable-mdpi"]="24"
