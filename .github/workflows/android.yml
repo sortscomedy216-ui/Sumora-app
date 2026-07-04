@@ -102,33 +102,6 @@ jobs:
 
       - name: Generate Professional App Icon Assets from SVG Logo
         run: |
-          # Define design layout sizes for standard android assets
-          declare -A icon_sizes=(
-            ["mipmap-mdpi"]="48"
-            ["mipmap-hdpi"]="72"
-            ["mipmap-xhdpi"]="96"
-            ["mipmap-xxhdpi"]="144"
-            ["mipmap-xxxhdpi"]="192"
-          )
-          
-          # Iterate and convert logo.svg safely to each android launcher resolution
-          for dir in "${!icon_sizes[@]}"; do
-            size="${icon_sizes[$dir]}"
-            target_dir="android/app/src/main/res/$dir"
-            
-            echo "Generating high-fidelity launcher assets in $target_dir at ${size}x${size}px"
-            mkdir -p "$target_dir"
-            
-            # Standard square/squircle icon
-            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher.png"
-            
-            # Round icon variant
-            rsvg-convert -w "$size" -h "$size" public/logo.svg -o "$target_dir/ic_launcher_round.png"
-          done
-          
-          # Remove adaptive icon xmls so Android falls back to the exact legacy PNGs
-          rm -rf android/app/src/main/res/mipmap-anydpi-v26
-
           # Define layout sizes for standard android notification icons
           declare -A notif_icon_sizes=(
             ["drawable-mdpi"]="24"
