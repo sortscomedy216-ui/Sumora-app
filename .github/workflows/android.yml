@@ -122,6 +122,11 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
+      - name: Fix Corrupt Gradle Wrapper
+        run: |
+          mkdir -p android/gradle/wrapper
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.14.3/gradle/wrapper/gradle-wrapper.jar" -o android/gradle/wrapper/gradle-wrapper.jar
+
       - name: Assemble Debug APK using Gradle
         run: |
           cd android
