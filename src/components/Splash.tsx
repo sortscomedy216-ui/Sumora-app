@@ -41,17 +41,10 @@ export default function Splash({ onComplete }: SplashProps) {
         {/* Actual Google Drive Image Logo with multi-tier high-performance fallbacks */}
         <div className="w-8 h-8 flex items-center justify-center rounded-lg overflow-hidden select-none">
           <img 
-            src="https://lh3.googleusercontent.com/d/1tY9uVMKkL5Cn3tOUU94MI67PYFVUwUHq" 
+            src="/logo.png" 
             alt="VedoWorld Logo" 
             className="w-full h-full object-contain filter drop-shadow-[0_1px_5px_rgba(255,255,255,0.2)]"
             referrerPolicy="no-referrer"
-            onError={(e) => {
-              const target = e.target as HTMLImageElement;
-              const fallbackUrl = "https://drive.google.com/thumbnail?sz=w120&id=1tY9uVMKkL5Cn3tOUU94MI67PYFVUwUHq";
-              if (target.src !== fallbackUrl) {
-                target.src = fallbackUrl;
-              }
-            }}
           />
         </div>
 
