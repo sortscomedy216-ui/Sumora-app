@@ -334,32 +334,32 @@ export default function ProfileTab({
   const handleApproveUpload = async (upload: any) => {
     if (isRealFirebase && db) {
       try {
-        const newPostData = {
-          imageUrl: upload.imageUrl || '',
-          thumbnailUrl: upload.thumbnailUrl || getCloudinaryThumbnailUrl(upload.imageUrl || ''),
-          title: upload.title || 'Untitled Post',
-          caption: upload.description || upload.caption || '',
-          category: upload.category || 'All',
-          tags: upload.tags || [],
-          likesCount: 0,
-          comments: [],
-          aspectRatio: upload.aspectRatio || 'aspect-[3/4]',
-          moderationStatus: 'safe',
-          createdAt: serverTimestamp(),
-          author: {
-            name: upload.authorName || (upload.author && upload.author.name) || 'Sumora Creator',
-            avatar: (upload.author && upload.author.avatar) || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-            uid: upload.uid || (upload.author && upload.author.uid) || ''
-          }
-        };
+        if (!auth.currentUser) {
+          throw new Error("Active administrator session not found on real Firebase.");
+        }
 
-        const postRef = await addDoc(collection(db, 'posts'), newPostData);
-        console.log("Approved item published to posts:", postRef.id);
+        const idToken = await auth.currentUser.getIdToken();
 
-        await deleteDoc(doc(db, 'upload_queue', upload.id));
+        const response = await fetch(getApiUrl("/api/admin/approve-upload"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            uploadId: upload.id
+          })
+        });
+
+        if (!response.ok) {
+          const errData = await response.json();
+          throw new Error(errData.error || `Server responded with status ${response.status}`);
+        }
+
         setAdminNotification(`Successfully approved curation! Post published.`);
-      } catch (err) {
+      } catch (err: any) {
         console.error("Failed to approve upload:", err);
+        setAdminNotification(`Failed to approve upload: ${err.message || err}`);
       }
     } else {
       try {
@@ -398,10 +398,32 @@ export default function ProfileTab({
   const handleRejectUpload = async (uploadId: string) => {
     if (isRealFirebase && db) {
       try {
-        await deleteDoc(doc(db, 'upload_queue', uploadId));
+        if (!auth.currentUser) {
+          throw new Error("Active administrator session not found on real Firebase.");
+        }
+
+        const idToken = await auth.currentUser.getIdToken();
+
+        const response = await fetch(getApiUrl("/api/admin/reject-upload"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            uploadId
+          })
+        });
+
+        if (!response.ok) {
+          const errData = await response.json();
+          throw new Error(errData.error || `Server responded with status ${response.status}`);
+        }
+
         setAdminNotification(`Curation rejected and removed from queue.`);
-      } catch (err) {
+      } catch (err: any) {
         console.error("Failed to reject upload:", err);
+        setAdminNotification(`Failed to reject upload: ${err.message || err}`);
       }
     } else {
       try {
