@@ -46,6 +46,14 @@ dependencies {
     implementation project(':capacitor-cordova-android-plugins')
 }
 
+configurations.all {
+    resolutionStrategy {
+        force 'org.bouncycastle:bcprov-jdk18on:1.78.1'
+        force 'org.bouncycastle:bcprov-jdk15on:1.78.1'
+        force 'org.bouncycastle:bcpkix-jdk18on:1.78.1'
+    }
+}
+
 apply from: 'capacitor.build.gradle'
 
 try {
