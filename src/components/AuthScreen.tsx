@@ -8,7 +8,7 @@ import SumoraLogo from './SumoraLogo';
 import { getApiUrl } from '../utils/api';
 
 interface AuthScreenProps {
-  onLoginSuccess: () => void;
+  onLoginSuccess: (data?: any) => void;
 }
 
 type AuthMode = 'login' | 'signup_username' | 'signup_password' | 'signup_email' | 'signup_otp' | 'forgot_password_request' | 'forgot_password_verify';
@@ -114,7 +114,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
 
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err: any) {
       console.error("[handleLogin] Error:", err);
@@ -160,7 +160,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
         const { signInWithCustomToken } = await import('firebase/auth');
         const { auth } = await import('../firebase');
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
         return;
       }
       
@@ -202,7 +202,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
 
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err: any) {
       setError(err.message);
@@ -263,7 +263,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
 
       if (data.customToken) {
         await signInWithCustomToken(auth, data.customToken);
-        onLoginSuccess();
+        onLoginSuccess(data);
       }
     } catch (err: any) {
       setError(err.message);

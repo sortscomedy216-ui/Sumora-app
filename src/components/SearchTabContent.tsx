@@ -45,6 +45,7 @@ export default function SearchTabContent({
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [searchResults, setSearchResults] = useState<Pin[]>([]);
   const [searching, setSearching] = useState(false);
+  const [bannedSearch, setBannedSearch] = useState(false);
   
   // Custom Firestore queries cache to prevent infinite billing/reads
   const searchCacheRef = useRef<Record<string, Pin[]>>({});
