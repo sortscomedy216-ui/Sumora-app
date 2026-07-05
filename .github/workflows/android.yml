@@ -98,6 +98,9 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
+      - name: Clear Gradle Cache
+        run: rm -rf ~/.gradle/caches
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
