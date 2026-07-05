@@ -34,26 +34,6 @@ export default function Splash({ onComplete }: SplashProps) {
         </h1>
       </div>
 
-      {/* VedoWorld bottom branding (like Meta branding at bottom of Facebook/Instagram splash screens) */}
-      <div
-        className="absolute bottom-10 flex flex-col items-center gap-1.5 z-10"
-      >
-        {/* Actual Google Drive Image Logo with multi-tier high-performance fallbacks */}
-        <div className="w-8 h-8 flex items-center justify-center rounded-lg overflow-hidden select-none">
-          <img 
-            src="/logo.png" 
-            alt="VedoWorld Logo" 
-            className="w-full h-full object-contain filter drop-shadow-[0_1px_5px_rgba(255,255,255,0.2)]"
-            referrerPolicy="no-referrer"
-          />
-        </div>
-
-        {/* VedoWorld clean branding text styled exactly like Meta branding */}
-        <span className="text-[8px] font-bold tracking-[0.28em] uppercase text-zinc-500 font-sans select-none">
-          vedoworld
-        </span>
       </div>
-    </div>
   );
 }
-
