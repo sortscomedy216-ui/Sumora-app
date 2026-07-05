@@ -22,6 +22,12 @@ allprojects {
         google()
         mavenCentral()
     }
+    configurations.all {
+        resolutionStrategy {
+            force 'org.bouncycastle:bcprov-jdk18on:1.70'
+            force 'org.bouncycastle:bcprov-jdk15on:1.70'
+        }
+    }
 }
 
 task clean(type: Delete) {
