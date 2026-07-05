@@ -2036,7 +2036,7 @@ export default function App() {
   if (isExited) {
     return (
       <div className="fixed inset-0 z-50 bg-black text-white flex flex-col items-center justify-center p-6 text-center">
-        <SumoraLogo className="w-32 h-32 mb-6" />
+        <SumoraLogo className="w-40 h-40 mb-6" />
         <h1 className="text-4xl font-extrabold tracking-tight mb-2 font-sans text-white">Thank you!</h1>
         <p className="text-zinc-500 text-xs max-w-xs mb-6 leading-relaxed font-sans">
           You have exited Sumora session cleanly. Refresh or reload this page to enter your creative discover workspace again.
@@ -2092,7 +2092,7 @@ export default function App() {
           
           {/* Logo with Red badge */}
           <div className="flex items-center gap-2 cursor-pointer select-none group" onClick={() => { setSelectedCategory('All'); setSearchQuery(''); handleNavigateTab('home'); }}>
-            <SumoraLogo className="w-9 h-9 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
+            <SumoraLogo className="w-12 h-12 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
             <span className="text-xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-red-500">
               Sumora
             </span>
@@ -2553,7 +2553,7 @@ export default function App() {
               exit={{ scale: 0.9, opacity: 0 }}
               className="relative bg-zinc-900 border border-zinc-800 rounded-3xl p-6 w-full max-w-xs text-center z-10 shadow-2xl"
             >
-              <SumoraLogo className="w-16 h-16 mx-auto mb-4" />
+              <SumoraLogo className="w-20 h-20 mx-auto mb-4" />
               <h3 className="text-xl font-extrabold text-white mb-2 font-sans tracking-tight font-sans">Do you want to exit Sumora?</h3>
               <p className="text-zinc-400 text-xs mb-6 leading-relaxed font-sans">
                 Aapko Sumora app se bahar nikalna hai? Click "HA" to close.
@@ -2739,7 +2739,7 @@ export default function App() {
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white select-none">
                 <div className="flex items-center gap-2">
-                  <SumoraLogo className="w-9 h-9 text-red-650" />
+                  <SumoraLogo className="w-12 h-12 text-red-650" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
                     {getDocName(docSection)}
                   </span>
