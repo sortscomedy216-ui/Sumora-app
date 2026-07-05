@@ -1,4 +1,4 @@
-import logoImg from './assets/logo.png';
+import logoImg from './assets/logo.svg';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check } from 'lucide-react';

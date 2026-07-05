@@ -1,4 +1,4 @@
-import logoImg from '../assets/logo.png';
+import logoImg from '../assets/logo.svg';
 import React from 'react';
 
 interface SumoraLogoProps {
