@@ -298,7 +298,7 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
             className="flex-1 flex flex-col px-6 pb-6 relative h-full"
           >
             <div className="flex-1 flex flex-col items-center justify-center">
-              <SumoraLogo className="w-28 h-28 mb-8 text-white" />
+              <SumoraLogo className="w-20 h-20 mb-8 text-white" />
               
               <div className="w-full space-y-4">
                 <input

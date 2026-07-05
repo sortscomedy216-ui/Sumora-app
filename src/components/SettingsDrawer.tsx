@@ -395,7 +395,7 @@ export function renderLightDeveloper() {
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <div className="space-y-6">
         <div className="flex items-center gap-4 bg-zinc-50 border border-zinc-100 p-6 rounded-2xl">
-          <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-650 font-black text-xl font-mono shrink-0 select-none">
+          <div className="w-8 h-8 rounded-full bg-red-500/10 flex items-center justify-center text-red-650 font-black text-xl font-mono shrink-0 select-none">
             HJ
           </div>
           <div>
@@ -559,7 +559,7 @@ export function renderLightSupport() {
           className="block bg-zinc-50 border border-zinc-100 hover:border-red-500/20 hover:bg-zinc-50/80 transition-all rounded-2xl p-6 group cursor-pointer"
         >
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-red-500/5 group-hover:bg-red-500/10 flex items-center justify-center text-red-650 transition-colors shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-red-500/5 group-hover:bg-red-500/10 flex items-center justify-center text-red-650 transition-colors shrink-0">
               <Mail className="w-5 h-5" strokeWidth={2} />
             </div>
             <div>
@@ -1200,7 +1200,7 @@ export default function SettingsDrawer({
         return (
           <div className="px-5 py-4 space-y-6 animate-fadeIn">
             <div className="flex justify-center mb-2">
-              <div className="w-12 h-12 rounded-full bg-red-950/40 border border-red-900/50 flex items-center justify-center text-red-500 animate-pulse">
+              <div className="w-8 h-8 rounded-full bg-red-950/40 border border-red-900/50 flex items-center justify-center text-red-500 animate-pulse">
                 <ShieldAlert className="w-6 h-6 animate-pulse" />
               </div>
             </div>
@@ -1419,7 +1419,7 @@ export default function SettingsDrawer({
               className="block bg-zinc-950 border border-zinc-900 hover:border-zinc-800 transition-colors rounded-xl p-4 group"
             >
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-400 group-hover:text-white transition-colors">
+                <div className="w-8 h-8 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-400 group-hover:text-white transition-colors">
                   <Mail className="w-4 h-4" strokeWidth={1.5} />
                 </div>
                 <div>
@@ -1964,7 +1964,7 @@ export default function SettingsDrawer({
               {/* Header */}
               <div id="full-doc-header" className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white">
                 <div className="flex items-center gap-2">
-                  <SumoraLogo className="w-12 h-12" />
+                  <SumoraLogo className="w-8 h-8" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
                     {currentSection === 'privacy_policy' ? 'Policy' : 
                      currentSection === 'terms' ? 'Terms' : 
