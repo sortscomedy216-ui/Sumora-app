@@ -38,7 +38,7 @@ import { recordPinView, sortPinsByPersonalizedViews } from './utils/personalizat
 import { getApiUrl } from './utils/api';
 
 const getDocSectionFromUrl = (pathname: string, hash: string) => {
-  const cleanPath = pathname.replace(/^\//, '').toLowerCase();
+  const cleanPath = pathname.replace(/^\//, '').replace(/\/$/, '').trim().toLowerCase();
   
   // Check pathname first
   if (cleanPath === 'privacy-policy' || cleanPath === 'privacy_policy' || cleanPath === 'privacy') return 'privacy_policy';
@@ -560,12 +560,6 @@ export default function App() {
         const { App: NativeApp } = await import('@capacitor/app');
         appBackButtonListener = await NativeApp.addListener('backButton', () => {
           console.log("Capacitor android hardware backButton tapped!");
-          
-          if (showExitPromptRef.current) {
-            // Already showing exit prompt, minimize/exit the app from phone cleanly
-            NativeApp.exitApp();
-            return;
-          }
 
           const isAtBaseline = activeTabRef.current === 'home' &&
                                !selectedPinRef.current &&
@@ -573,13 +567,10 @@ export default function App() {
                                !isSettingsOpenRef.current;
 
           if (isAtBaseline) {
-            // Root home feed: trigger elegant premium exit confirmation prompt dialog modal
-            setShowExitPrompt(true);
-            showExitPromptRef.current = true;
+            // Root home feed: minimize/exit the app from phone cleanly immediately without prompt
+            NativeApp.exitApp();
           } else {
             // Trigger browser back stack programmatic navigation.
-            // Since Capacitor intercepts the system back button, calling history.back()
-            // manually triggers popstate, which executes state synchronization cleanly and stays 100% in sync!
             window.history.back();
           }
         });
@@ -599,7 +590,6 @@ export default function App() {
   const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
   const [pinHistory, setPinHistory] = useState<{ pin: Pin; scrollTop: number }[]>([]);
   const [showExitPrompt, setShowExitPrompt] = useState(false);
-  const [isExited, setIsExited] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
 
   const pinHistoryRef = useRef<{ pin: Pin; scrollTop: number }[]>([]);
@@ -625,7 +615,7 @@ export default function App() {
     isSettingsOpenRef.current = isSettingsOpen;
   }, [pinHistory, selectedPin, showExitPrompt, showAddModal, activeTab, pins, settingsNavHistory, isSettingsOpen]);
 
-  // Intercept phone / browser back gestures for deep navigation & exit warning
+  // Intercept phone / browser back gestures for deep navigation
   useEffect(() => {
     // Inject custom home indicator token so popstate detects the home page back-press safely
     if (!window.history.state || !window.history.state.isRoot) {
@@ -633,35 +623,19 @@ export default function App() {
     }
 
     const handleBackIntercept = (e: PopStateEvent) => {
-      // 1. If Exit Prompt is open, close it cleanly
-      if (showExitPromptRef.current) {
-        setShowExitPrompt(false);
-        showExitPromptRef.current = false;
-        return;
-      }
-
       const state = e.state;
 
       // 2. If browser popped back, let's check what state we landed on
       if (state) {
         if (state.isRoot) {
-          // We went back all the way to the root state!
-          // If they are on home tab, with no open states, prompt for exit
-          if (activeTabRef.current === 'home' && !selectedPinRef.current && !showAddModalRef.current && !isSettingsOpenRef.current) {
-            setShowExitPrompt(true);
-            showExitPromptRef.current = true;
-            // Lock the back key until option selected
-            window.history.pushState({ isRoot: true }, '');
-          } else {
-            // Return back to baseline home feed
-            setActiveTab('home');
-            setSelectedPin(null);
-            setPinHistory([]);
-            setShowAddModal(false);
-            setIsSettingsOpen(false);
-            setSettingsNavHistory(['main']);
-            window.history.replaceState({ isRoot: true }, '', window.location.pathname);
-          }
+          // Return back to baseline home feed and close all overlays
+          setActiveTab('home');
+          setSelectedPin(null);
+          setPinHistory([]);
+          setShowAddModal(false);
+          setIsSettingsOpen(false);
+          setSettingsNavHistory(['main']);
+          window.history.replaceState({ isRoot: true }, '', window.location.pathname);
         } else {
           // We popped to a valid previous application state! Restore it perfectly
           setActiveTab(state.tab || 'home');
@@ -712,10 +686,12 @@ export default function App() {
           }
         }
       } else {
-        // state is null (e.g. popped past our initialized stack), prompt exit and secure root state
-        setShowExitPrompt(true);
-        showExitPromptRef.current = true;
-        window.history.pushState({ isRoot: true }, '');
+        // state is null (popped past initialized stack), baseline reset cleanly without hijacking back button
+        setActiveTab('home');
+        setSelectedPin(null);
+        setPinHistory([]);
+        setShowAddModal(false);
+        setIsSettingsOpen(false);
       }
     };
 
@@ -1389,8 +1365,10 @@ export default function App() {
             syncFcmTokenWithUser(firebaseUser.uid);
           }
         } else {
-          // Keep persistent custom session if on mobile APK since native Firebase Auth does not exist locally
-          if (!isMobileApk) {
+          // Keep persistent custom session if on mobile APK or if there is a valid user restored from localStorage on web.
+          // This prevents premature logout / redirection to auth screen on refresh due to Firebase Auth delay.
+          const savedUser = localStorage.getItem('sumora_user');
+          if (!isMobileApk && !savedUser) {
             console.log("onAuthStateChanged triggered null user on web - clearing session.");
             setCurrentUser(null);
             setPermissionError(null);
@@ -1398,7 +1376,7 @@ export default function App() {
               setActiveTab('home');
             }
           } else {
-            console.log("onAuthStateChanged triggered null on mobile APK - preserving synced session.");
+            console.log("onAuthStateChanged triggered null - preserving synced session.");
           }
         }
       });
@@ -2121,27 +2099,150 @@ export default function App() {
   // Calculate my created pins for profile tab
   const myCreatedPins = pins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
 
-  if (isExited) {
-    return (
-      <div className="fixed inset-0 z-50 bg-black text-white flex flex-col items-center justify-center p-6 text-center">
-        <SumoraLogo className="w-28 h-28 mb-6" />
-        <h1 className="text-4xl font-extrabold tracking-tight mb-2 font-sans text-white">Thank you!</h1>
-        <p className="text-zinc-500 text-xs max-w-xs mb-6 leading-relaxed font-sans">
-          You have exited Sumora session cleanly. Refresh or reload this page to enter your creative discover workspace again.
-        </p>
-        <button
-          onClick={() => window.location.reload()}
-          className="px-6 py-3 rounded-xl bg-purple-600 hover:bg-purple-750 text-white font-black text-xs cursor-pointer transition-all active:scale-95 tracking-wide"
-        >
-          RE-ENTER WORKSPACE
-        </button>
-      </div>
-    );
-  }
-
   const handleSplashComplete = async () => {
     setShowSplash(false);
   };
+
+  const docSection = getDocSectionFromUrl(currentPath, urlHash);
+  if (docSection) {
+    const getDocName = (section: string) => {
+      switch (section) {
+        case 'privacy_policy': return 'Privacy Policy';
+        case 'terms': return 'Terms of Service';
+        case 'about_version': return 'Version';
+        case 'about_dev': return 'Developer';
+        case 'about_web': return 'Website';
+        case 'help_faq': return 'FAQ';
+        case 'help_support': return 'Support';
+        default: {
+          if (section.startsWith('db_page_')) {
+            return 'Document';
+          }
+          return 'Information';
+        }
+      }
+    };
+
+    const getDocHeroTitle = (section: string) => {
+      switch (section) {
+        case 'privacy_policy': return 'Privacy Policy';
+        case 'terms': return 'Terms of Service';
+        case 'about_version': return 'Version';
+        case 'about_dev': return 'Developer';
+        case 'about_web': return 'Website';
+        case 'help_faq': return 'Frequently Asked Questions';
+        case 'help_support': return 'Contact Support';
+        default: {
+          if (section.startsWith('db_page_')) {
+            return 'Document';
+          }
+          return 'Sumora Ecosystem';
+        }
+      }
+    };
+
+    const getDocSub = (section: string) => {
+      switch (section) {
+        case 'privacy_policy': return 'Latest Revision: September 2025';
+        case 'terms': return 'Effective Date: September 2025';
+        case 'about_version': return 'V1.0.0 Stable';
+        case 'about_dev': return 'Vedoworld Inc.';
+        case 'about_web': return 'sumora.vedoworld.in';
+        case 'help_faq': return 'Questions & Answers';
+        case 'help_support': return '24/7 Assistance Desk';
+        default: return 'Official Documentation';
+      }
+    };
+
+    const renderDocContent = (section: string) => {
+      switch (section) {
+        case 'privacy_policy': return renderLightPrivacyPolicy();
+        case 'terms': return renderLightTermsOfService();
+        case 'about_version': return renderLightVersion();
+        case 'about_dev': return renderLightDeveloper();
+        case 'about_web': return renderLightWebsite();
+        case 'help_faq': return renderLightFaq(expandedFaqIndex, setExpandedFaqIndex);
+        case 'help_support': return renderLightSupport();
+        default: return null;
+      }
+    };
+
+    const handleCloseDoc = () => {
+      let changed = false;
+      if (window.location.pathname !== '/') {
+        window.history.pushState(null, '', '/');
+        changed = true;
+      }
+      if (window.location.hash) {
+        window.location.hash = '';
+        changed = true;
+      }
+      if (changed) {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      } else {
+        setCurrentPath('/');
+        setUrlHash('');
+      }
+    };
+
+    return (
+      <div
+        className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-purple-500/10 selection:text-purple-900 font-sans"
+        style={{ animation: 'none', transition: 'none' }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white select-none">
+          <div className="flex items-center gap-2">
+            <SumoraLogo className="w-8 h-8 text-purple-600" />
+            <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
+              {hashPageData && hashPageData.published ? hashPageData.title : getDocName(docSection)}
+            </span>
+          </div>
+          
+          <button 
+            onClick={handleCloseDoc}
+            className="p-2 rounded-full hover:bg-zinc-100 active:scale-95 text-zinc-805 hover:text-black cursor-pointer bg-transparent border-0 font-bold"
+            style={{ transition: 'none' }}
+          >
+            <X className="w-6 h-6 text-zinc-800" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        {/* Decorative Table of Contents Bar */}
+        <div className="border-b border-zinc-100 px-6 py-3.5 flex items-center justify-between text-zinc-950 bg-zinc-50/50 shrink-0 select-none">
+          <span className="text-sm font-semibold tracking-tight text-zinc-700">Table of contents</span>
+          <button className="w-6 h-6 flex items-center justify-center text-zinc-650 hover:text-black rounded-full hover:bg-zinc-200/50" style={{ transition: 'none' }}>
+            <span className="text-xl font-light leading-none">+</span>
+          </button>
+        </div>
+
+        {/* Scrollable Doc content */}
+        <div className="flex-1 overflow-y-auto px-6 sm:px-12 py-10">
+          <div className="max-w-3xl mx-auto w-full">
+            <div className="text-center my-8 sm:my-14 space-y-4">
+              <h1 className="text-[44px] sm:text-[56px] font-black text-zinc-950 tracking-tighter leading-none" style={{ animation: 'none', transition: 'none' }}>
+                {hashPageData && hashPageData.published ? hashPageData.title : getDocHeroTitle(docSection)}
+              </h1>
+              <p className="text-xs sm:text-sm font-semibold tracking-wider text-zinc-450 uppercase font-mono">
+                {hashPageData && hashPageData.published && hashPageData.version ? `Document Version: ${hashPageData.version}` : getDocSub(docSection)}
+              </p>
+            </div>
+
+            {hashPageLoading && docSection.startsWith('db_page_') ? (
+              <div className="flex flex-col items-center justify-center py-20 space-y-3">
+                <div className="w-6 h-6 border-2 border-zinc-200 border-t-zinc-800 rounded-full animate-spin" style={{ animation: 'spin 1s linear infinite' }} />
+                <span className="text-xs font-mono text-zinc-400">Loading live page...</span>
+              </div>
+            ) : hashPageData && hashPageData.published ? (
+              renderCustomDbPage(hashPageData.title, hashPageData.content, hashPageData.version)
+            ) : (
+              renderDocContent(docSection)
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (showSplash || !isAuthLoaded) {
     return <Splash onComplete={handleSplashComplete} />;
@@ -2619,50 +2720,6 @@ export default function App() {
             onAddPin={handleAddPin}
             allCategories={allCategories}
           />
-        )}
-      </AnimatePresence>
-
-      {/* 6. SYSTEM DIALOG: SYSTEM EXIT CONFIRMATION PROMPT */}
-      <AnimatePresence>
-        {showExitPrompt && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
-            {/* Dark glass backdrop mask */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={handleCloseExitPrompt}
-              className="fixed inset-0 bg-black/80 backdrop-blur-md"
-            />
-
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="relative bg-zinc-900 border border-zinc-800 rounded-3xl p-6 w-full max-w-xs text-center z-10 shadow-2xl"
-            >
-              <SumoraLogo className="w-14 h-14 mx-auto mb-4" />
-              <h3 className="text-xl font-extrabold text-white mb-2 font-sans tracking-tight font-sans">Do you want to exit Sumora?</h3>
-              <p className="text-zinc-400 text-xs mb-6 leading-relaxed font-sans">
-                Aapko Sumora app se bahar nikalna hai? Click "HA" to close.
-              </p>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => setIsExited(true)}
-                  className="flex-1 py-3 bg-white hover:bg-zinc-200 text-black font-black text-xs rounded-xl cursor-pointer transition-all active:scale-95"
-                >
-                  HA (YES)
-                </button>
-                <button
-                  onClick={handleCloseExitPrompt}
-                  className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-750 text-zinc-300 font-bold text-xs rounded-xl cursor-pointer transition-all active:scale-95 border border-zinc-700"
-                >
-                  NAHI (NO)
-                </button>
-              </div>
-            </motion.div>
-          </div>
         )}
       </AnimatePresence>
 
