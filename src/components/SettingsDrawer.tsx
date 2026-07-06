@@ -816,19 +816,40 @@ export default function SettingsDrawer({
 
     let active = true;
     const fetchPage = async () => {
-      setDbPageLoading(true);
+      const cached = localStorage.getItem(`cached_page_${docId}`);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (active) {
+            setDbPageData({
+              title: parsed.title || '',
+              content: parsed.content || '',
+              version: parsed.version || '',
+              published: !!parsed.published
+            });
+            setDbPageLoading(false);
+          }
+        } catch (e) {
+          setDbPageLoading(true);
+        }
+      } else {
+        setDbPageLoading(true);
+      }
+
       try {
         if (isRealFirebase && db) {
           const docRef = doc(db, 'pages', docId);
           const snap = await getDoc(docRef);
           if (snap.exists() && active) {
             const data = snap.data();
-            setDbPageData({
+            const freshData = {
               title: data.title || '',
               content: data.content || '',
               version: data.version || '',
               published: !!data.published
-            });
+            };
+            setDbPageData(freshData);
+            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
           } else {
             if (active) setDbPageData(null);
           }
@@ -866,6 +887,16 @@ export default function SettingsDrawer({
     }
 
     if (path) {
+      const isMobileApk = typeof window !== 'undefined' && (
+        window.location.origin.includes('capacitor://') || 
+        (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
+      );
+
+      if (!isMobileApk) {
+        window.open(path, '_blank');
+        return;
+      }
+
       window.history.pushState(null, '', path);
       window.dispatchEvent(new PopStateEvent('popstate'));
       return;
@@ -2179,16 +2210,19 @@ export default function SettingsDrawer({
                       return renderCustomDbPage(dbPageData.title, dbPageData.content, dbPageData.version);
                     }
 
-                    switch (currentSection) {
-                      case 'privacy_policy': return renderLightPrivacyPolicy();
-                      case 'terms': return renderLightTermsOfService();
-                      case 'about_version': return renderLightVersion();
-                      case 'about_dev': return renderLightDeveloper();
-                      case 'about_web': return renderLightWebsite();
-                      case 'help_faq': return renderLightFaq(expandedFaqIndex, setExpandedFaqIndex);
-                      case 'help_support': return renderLightSupport();
-                      default: return null;
-                    }
+                    return (
+                      <div className="text-center py-16 px-4 space-y-4">
+                        <div className="w-12 h-12 rounded-2xl bg-zinc-50 border border-zinc-100 flex items-center justify-center mx-auto text-zinc-400">
+                          <Info className="w-6 h-6" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="text-sm font-bold text-zinc-900">No content published</h3>
+                          <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+                            This page content has not been set in the database yet. Authenticated administrators can configure this page dynamically in the Admin Panel.
+                          </p>
+                        </div>
+                      </div>
+                    );
                   })()}
                 </div>
               </div>

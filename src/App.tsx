@@ -70,6 +70,27 @@ const getDocSectionFromUrl = (pathname: string, hash: string) => {
   return null;
 };
 
+const getDocIdFromUrl = (pathname: string, hash: string): string | null => {
+  const docSection = getDocSectionFromUrl(pathname, hash);
+  if (!docSection) return null;
+
+  const SECTION_TO_DOC_ID: Record<string, string> = {
+    'privacy_policy': 'privacy-policy',
+    'terms': 'terms-of-service',
+    'about_version': 'version',
+    'about_dev': 'developer',
+    'about_web': 'website',
+    'help_faq': 'faq',
+    'help_support': 'contact-support'
+  };
+
+  let docId = SECTION_TO_DOC_ID[docSection];
+  if (!docId && docSection && typeof docSection === 'string' && docSection.startsWith('db_page_')) {
+    docId = docSection.replace('db_page_', '');
+  }
+  return docId || null;
+};
+
 const preloadPinImages = async (pinsList: Pin[]) => {
   const targetPins = pinsList.slice(0, 20);
   const urls = targetPins.map(p => p.thumbnailUrl || p.imageUrl).filter(Boolean) as string[];
@@ -205,8 +226,32 @@ export default function App() {
   const [urlHash, setUrlHash] = useState(window.location.hash);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
-  const [hashPageData, setHashPageData] = useState<{ title: string; content: string; version: string; published: boolean } | null>(null);
-  const [hashPageLoading, setHashPageLoading] = useState(false);
+  const [hashPageData, setHashPageData] = useState<{ title: string; content: string; version: string; published: boolean } | null>(() => {
+    if (typeof window !== 'undefined') {
+      const docId = getDocIdFromUrl(window.location.pathname, window.location.hash);
+      if (docId) {
+        const cached = localStorage.getItem(`cached_page_${docId}`);
+        if (cached) {
+          try {
+            return JSON.parse(cached);
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+    return null;
+  });
+  const [hashPageLoading, setHashPageLoading] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const docId = getDocIdFromUrl(window.location.pathname, window.location.hash);
+      if (docId) {
+        const cached = localStorage.getItem(`cached_page_${docId}`);
+        return !cached;
+      }
+    }
+    return false;
+  });
 
   const [authSheetAction, setAuthSheetAction] = useState<'like' | 'save' | null>(null);
   
@@ -349,19 +394,24 @@ export default function App() {
 
     let active = true;
     const fetchPage = async () => {
-      setHashPageLoading(true);
+      const cached = localStorage.getItem(`cached_page_${docId}`);
+      if (!cached) {
+        setHashPageLoading(true);
+      }
       try {
         if (isRealFirebase && db) {
           const docRef = doc(db, 'pages', docId);
           const snap = await getDoc(docRef);
           if (snap.exists() && active) {
             const data = snap.data();
-            setHashPageData({
+            const freshData = {
               title: data.title || '',
               content: data.content || '',
               version: data.version || '',
               published: data.published ?? true
-            });
+            };
+            setHashPageData(freshData);
+            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
           } else {
             if (active) setHashPageData(null);
           }
@@ -381,6 +431,37 @@ export default function App() {
       active = false;
     };
   }, [currentPath, urlHash]);
+
+  // Background prefetch for all database pages to enable instant cached viewing on new tabs / pages
+  useEffect(() => {
+    if (!isRealFirebase || !db) return;
+
+    const prefetchPages = async () => {
+      try {
+        const querySnapshot = await getDocs(collection(db, 'pages'));
+        querySnapshot.forEach((docSnap) => {
+          if (docSnap.exists()) {
+            const docId = docSnap.id;
+            const data = docSnap.data();
+            const pageInfo = {
+              title: data.title || '',
+              content: data.content || '',
+              version: data.version || '',
+              published: data.published ?? true
+            };
+            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(pageInfo));
+          }
+        });
+        console.log("[Prefetch] Successfully preloaded and cached all database pages in localStorage.");
+      } catch (err) {
+        console.warn("[Prefetch] Failed to prefetch database pages:", err);
+      }
+    };
+
+    // Run prefetch after 1.5 seconds to avoid blocking main content loading
+    const timer = setTimeout(prefetchPages, 1500);
+    return () => clearTimeout(timer);
+  }, [isRealFirebase, db]);
 
   // Run Push Notifications initialization on App start
   useEffect(() => {
@@ -2228,7 +2309,7 @@ export default function App() {
               </p>
             </div>
 
-            {hashPageLoading && docSection.startsWith('db_page_') ? (
+            {hashPageLoading ? (
               <div className="flex flex-col items-center justify-center py-20 space-y-3">
                 <div className="w-6 h-6 border-2 border-zinc-200 border-t-zinc-800 rounded-full animate-spin" style={{ animation: 'spin 1s linear infinite' }} />
                 <span className="text-xs font-mono text-zinc-400">Loading live page...</span>
@@ -2236,7 +2317,17 @@ export default function App() {
             ) : hashPageData && hashPageData.published ? (
               renderCustomDbPage(hashPageData.title, hashPageData.content, hashPageData.version)
             ) : (
-              renderDocContent(docSection)
+              <div className="text-center py-16 px-4 space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-zinc-50 border border-zinc-100 flex items-center justify-center mx-auto text-zinc-400">
+                  <Code className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-zinc-900">No content published</h3>
+                  <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+                    This page content has not been set in the database yet. Authenticated administrators can configure this page dynamically in the Admin Panel.
+                  </p>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -2947,7 +3038,17 @@ export default function App() {
                   ) : hashPageData && hashPageData.published ? (
                     renderCustomDbPage(hashPageData.title, hashPageData.content, hashPageData.version)
                   ) : (
-                    renderDocContent(docSection)
+                    <div className="text-center py-16 px-4 space-y-4">
+                      <div className="w-12 h-12 rounded-2xl bg-zinc-50 border border-zinc-100 flex items-center justify-center mx-auto text-zinc-400">
+                        <Code className="w-6 h-6" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-bold text-zinc-900">No content published</h3>
+                        <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+                          This page content has not been set in the database yet. Authenticated administrators can configure this page dynamically in the Admin Panel.
+                        </p>
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>
