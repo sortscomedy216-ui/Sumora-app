@@ -444,7 +444,7 @@ export default function UploadTab({
                         <button
                           type="button"
                           onClick={() => handleRemoveTag(idx)}
-                          className="hover:text-red-400 transition-colors cursor-pointer"
+                          className="hover:text-purple-400 transition-colors cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5 stroke-[2.5px]" />
                         </button>

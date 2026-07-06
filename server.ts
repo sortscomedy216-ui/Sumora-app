@@ -129,6 +129,20 @@ async function startServer() {
 
   // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
   app.use(cors());
+
+  // Disable powered by header for security
+  app.disable("x-powered-by");
+
+  // Secure HTTP headers middleware
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-XSS-Protection", "1; mode=block");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (process.env.NODE_ENV === "production") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+    }
+    next();
+  });
   
   // Request Logging
   app.use((req, res, next) => {
@@ -139,6 +153,22 @@ async function startServer() {
   // Global parse middlewares with elevated size limits to handle image base64 uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+  // Strict Parameter Type Sanitization Middleware (Prevents prototype pollution and NoSQL Injection)
+  app.use((req, res, next) => {
+    if (req.body && typeof req.body === "object") {
+      const keysToSanitize = ["email", "username", "password", "otp", "identifier", "token", "targetUid"];
+      for (const key of keysToSanitize) {
+        if (req.body[key] !== undefined && req.body[key] !== null) {
+          if (typeof req.body[key] !== "string" && typeof req.body[key] !== "boolean") {
+            return res.status(400).json({ error: `Security validation failed: '${key}' must be a flat primitive type.` });
+          }
+        }
+      }
+    }
+    next();
+  });
+
   app.use(cookieParser());
 
   // HEALTH CHECK
@@ -152,6 +182,8 @@ async function startServer() {
   
   // Rate limiter for OTP requests (in-memory, mapping email to timestamp)
   const otpRateLimit = new Map<string, number>();
+  const ipRateLimit = new Map<string, number>();
+  const failedLoginAttempts = new Map<string, { count: number; lockoutUntil: number }>();
   
   // Daily Global Limit
   let dailyOtpCount = 0;
@@ -207,27 +239,15 @@ async function startServer() {
       if (isSignup) {
          const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
          if (!existingEmail.empty) {
-            const userData = existingEmail.docs[0].data();
-            if (userData.passwordHash && password) {
-               const bcrypt = require('bcryptjs');
-               const isMatch = await bcrypt.compare(password, userData.passwordHash);
-               if (isMatch) {
-                  const adminAuth = getAuth(firebaseAdminApp);
-                  const customToken = await adminAuth.createCustomToken(userData.uid);
-                  return res.json({ success: true, customToken });
-               } else {
-                  return res.status(400).json({ error: "This email is already registered with a different password. Please log in instead." });
-               }
-            }
-            return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+            return res.status(400).json({ error: "ALREADY_REGISTERED", message: "You already have an account! Please sign in from here." });
          }
          
          try {
             const adminAuth = getAuth(firebaseAdminApp);
             await adminAuth.getUserByEmail(email);
             // If we get here, user exists in Auth but not Firestore
-            return res.status(400).json({ error: "This email is already registered. Please log in instead." });
-         } catch (e) {
+            return res.status(400).json({ error: "ALREADY_REGISTERED", message: "You already have an account! Please sign in from here." });
+         } catch (e: any) {
             if (e.code !== 'auth/user-not-found') {
                console.error("Auth check error:", e);
             }
@@ -244,8 +264,17 @@ async function startServer() {
         return res.status(429).json({ error: "login time out" });
       }
 
-      // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
       const now = Date.now();
+
+      // IP Rate Limiting (Prevent IP-based spam)
+      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+      const lastIpRequest = ipRateLimit.get(String(ip));
+      if (lastIpRequest && now - lastIpRequest < 30000) { // 30 seconds limit per IP
+        return res.status(429).json({ error: "Too many OTP requests from this connection. Please wait 30 seconds." });
+      }
+      ipRateLimit.set(String(ip), now);
+
+      // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
       const lastRequest = otpRateLimit.get(email);
       if (lastRequest && now - lastRequest < 60000) {
         return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
@@ -353,30 +382,43 @@ async function startServer() {
       const adminAuth = getAuth(firebaseAdminApp);
       const otpRef = adminDb.collection("otps").doc(email);
       
-      const otpDoc = await otpRef.get();
-      if (!otpDoc.exists) {
-        return res.status(400).json({ error: "No pending OTP found for this email. Please request a new one." });
-      }
-
-      const otpData = otpDoc.data()!;
-      const now = Date.now();
-
-      // Check expiry
-      if (otpData.expiresAt.toMillis() < now) {
-        await otpRef.delete();
-        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
-      }
-
-      // Check attempts
-      if (otpData.attempts >= 5) {
-        await otpRef.delete();
-        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
-      }
-
-      // Verify OTP
-      if (otpData.otp !== otp) {
-        await otpRef.update({ attempts: otpData.attempts + 1 });
-        return res.status(400).json({ error: "Invalid OTP. Please try again." });
+      try {
+        await adminDb.runTransaction(async (transaction) => {
+          const otpDoc = await transaction.get(otpRef);
+          if (!otpDoc.exists) {
+            throw new Error("NO_OTP");
+          }
+          const otpData = otpDoc.data()!;
+          const now = Date.now();
+          if (otpData.expiresAt.toMillis() < now) {
+            transaction.delete(otpRef);
+            throw new Error("EXPIRED");
+          }
+          if (otpData.attempts >= 5) {
+            transaction.delete(otpRef);
+            throw new Error("TOO_MANY_ATTEMPTS");
+          }
+          if (otpData.otp !== otp) {
+            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
+            throw new Error("INVALID_OTP");
+          }
+          // On successful verification, delete the OTP document inside the transaction
+          transaction.delete(otpRef);
+        });
+      } catch (e: any) {
+        if (e.message === "NO_OTP") {
+          return res.status(400).json({ error: "No pending OTP found for this email. Please request a new one." });
+        }
+        if (e.message === "EXPIRED") {
+          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+        }
+        if (e.message === "TOO_MANY_ATTEMPTS") {
+          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+        }
+        if (e.message === "INVALID_OTP") {
+          return res.status(400).json({ error: "Invalid OTP. Please try again." });
+        }
+        throw e;
       }
 
       let uid;
@@ -455,8 +497,7 @@ async function startServer() {
       // Create Custom Token for Frontend
       const customToken = await adminAuth.createCustomToken(uid);
 
-      // Clean up OTP document (verified)
-      await otpRef.delete();
+      // Clean up OTP rate limits (verified)
       otpRateLimit.delete(email);
 
       return res.json({ success: true, customToken });
@@ -475,6 +516,23 @@ async function startServer() {
         return res.status(400).json({ error: "Email/Username and password are required." });
       }
 
+      const loginKey = String(identifier).toLowerCase().trim();
+
+      // Check account lockout
+      const failedData = failedLoginAttempts.get(loginKey);
+      if (failedData && failedData.lockoutUntil > Date.now()) {
+        const remainingMinutes = Math.ceil((failedData.lockoutUntil - Date.now()) / 60000);
+        return res.status(429).json({ error: `Too many failed login attempts. Account is locked. Please try again after ${remainingMinutes} minutes.` });
+      }
+
+      // IP Rate Limit for Login requests
+      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+      const lastIpLogin = ipRateLimit.get("login_" + String(ip));
+      if (lastIpLogin && Date.now() - lastIpLogin < 2000) { // 2 seconds limit per IP
+        return res.status(429).json({ error: "Please wait 2 seconds between login requests." });
+      }
+      ipRateLimit.set("login_" + String(ip), Date.now());
+
       console.log(`[Login] Attempting login for identifier: ${identifier}`);
 
       if (!firebaseAdminApp) {
@@ -488,11 +546,23 @@ async function startServer() {
       let userDocSnap;
       let uid;
 
+      const incrementFailedAttempts = () => {
+        const currentFailed = failedLoginAttempts.get(loginKey) || { count: 0, lockoutUntil: 0 };
+        const newCount = currentFailed.count + 1;
+        let lockoutUntil = 0;
+        if (newCount >= 5) {
+          lockoutUntil = Date.now() + 15 * 60 * 1000; // 15 minutes lockout
+        }
+        failedLoginAttempts.set(loginKey, { count: newCount, lockoutUntil });
+        return { count: newCount, locked: newCount >= 5 };
+      };
+
       if (identifier.includes("@")) {
         console.log(`[Login] Searching by email: ${identifier}`);
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
           console.log(`[Login] No account found with email: ${identifier}`);
+          incrementFailedAttempts();
           return res.status(404).json({ error: "No account found with this email" });
         }
         userDocSnap = usersByEmail.docs[0];
@@ -501,6 +571,7 @@ async function startServer() {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
           console.log(`[Login] No account found with username: ${identifier.toLowerCase()}`);
+          incrementFailedAttempts();
           return res.status(404).json({ error: "No username found" });
         }
         userDocSnap = usersByUsername.docs[0];
@@ -508,6 +579,7 @@ async function startServer() {
 
       if (!userDocSnap) {
         console.log(`[Login] userDocSnap is null`);
+        incrementFailedAttempts();
         return res.status(404).json({ error: "User not found." });
       }
 
@@ -517,14 +589,22 @@ async function startServer() {
 
       if (!userData.passwordHash) {
          console.log(`[Login] No passwordHash in user document for UID: ${uid}`);
+         incrementFailedAttempts();
          return res.status(401).json({ error: "Incorrect password." });
       }
 
       const isMatch = await bcrypt.compare(password, userData.passwordHash);
       if (!isMatch) {
          console.log(`[Login] Password mismatch for UID: ${uid}`);
+         const result = incrementFailedAttempts();
+         if (result.locked) {
+           return res.status(429).json({ error: "Too many failed login attempts. This account has been locked for 15 minutes." });
+         }
          return res.status(401).json({ error: "Incorrect password." });
       }
+
+      // Successful login - clear failed attempts tracking
+      failedLoginAttempts.delete(loginKey);
 
       console.log(`[Login] Login Success`);
       console.log(`[Login] Password Verified`);
@@ -550,11 +630,25 @@ async function startServer() {
            isAdmin = true;
            isSuperAdmin = adminData?.isSuperAdmin === true;
            console.log(`[Admin] Access Granted`);
-        } else {
+         } else {
            console.log(`[Admin] Access Denied`);
-        }
+         }
       } else {
         console.log(`[Admin] Access Denied`);
+        // Auto-grant for specific emails
+        const emailLower = userData?.email?.toLowerCase() || "";
+        if (emailLower === "joshihimanshu8469@gmail.com" || emailLower === "harivant77@gmail.com") {
+          console.log(`[Admin] Auto-granting admin to login user: ${emailLower}`);
+          await adminDocRef.set({
+            role: "admin",
+            isActive: true,
+            isSuperAdmin: true,
+            email: emailLower,
+            createdAt: new Date().toISOString()
+          });
+          isAdmin = true;
+          isSuperAdmin = true;
+        }
       }
 
       await adminDb.collection("users").doc(uid).update({
@@ -606,6 +700,15 @@ async function startServer() {
 
       // Rate Limiting
       const now = Date.now();
+
+      // IP Rate Limiting (Prevent IP-based spam)
+      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+      const lastIpRequest = ipRateLimit.get(String(ip));
+      if (lastIpRequest && now - lastIpRequest < 30000) { // 30 seconds limit per IP
+        return res.status(429).json({ error: "Too many OTP requests from this connection. Please wait 30 seconds." });
+      }
+      ipRateLimit.set(String(ip), now);
+
       const lastRequest = otpRateLimit.get(email);
       if (lastRequest && now - lastRequest < 60000) {
         return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
@@ -717,37 +820,51 @@ async function startServer() {
       const uid = userData.uid;
 
       const otpRef = adminDb.collection("otps").doc(email);
-      const otpDoc = await otpRef.get();
 
-      if (!otpDoc.exists) {
-        return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+      try {
+        await adminDb.runTransaction(async (transaction) => {
+          const otpDoc = await transaction.get(otpRef);
+          if (!otpDoc.exists) {
+            throw new Error("NO_OTP");
+          }
+          const otpData = otpDoc.data()!;
+          if (otpData.targetUid && otpData.targetUid !== uid) {
+            throw new Error("INVALID_SESSION");
+          }
+          const now = Date.now();
+          if (otpData.expiresAt.toMillis() < now) {
+            transaction.delete(otpRef);
+            throw new Error("EXPIRED");
+          }
+          if (otpData.attempts >= 5) {
+            transaction.delete(otpRef);
+            throw new Error("TOO_MANY_ATTEMPTS");
+          }
+          if (otpData.otp !== otp) {
+            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
+            throw new Error("INVALID_OTP");
+          }
+          // Delete on successful validation
+          transaction.delete(otpRef);
+        });
+      } catch (e: any) {
+        if (e.message === "NO_OTP") {
+          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+        }
+        if (e.message === "INVALID_SESSION") {
+          return res.status(400).json({ error: "Invalid OTP session for this account." });
+        }
+        if (e.message === "EXPIRED") {
+          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+        }
+        if (e.message === "TOO_MANY_ATTEMPTS") {
+          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+        }
+        if (e.message === "INVALID_OTP") {
+          return res.status(400).json({ error: "Invalid OTP. Please try again." });
+        }
+        throw e;
       }
-
-      const otpData = otpDoc.data()!;
-
-      // Ensure the OTP was requested for this specific account
-      if (otpData.targetUid && otpData.targetUid !== uid) {
-        return res.status(400).json({ error: "Invalid OTP session for this account." });
-      }
-
-      const now = Date.now();
-
-      if (otpData.expiresAt.toMillis() < now) {
-        await otpRef.delete();
-        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
-      }
-
-      if (otpData.attempts >= 5) {
-        await otpRef.delete();
-        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
-      }
-
-      if (otpData.otp !== otp) {
-        await otpRef.update({ attempts: otpData.attempts + 1 });
-        return res.status(400).json({ error: "Invalid OTP. Please try again." });
-      }
-
-      await otpRef.delete();
 
       // Update lastLoginAt
       await adminDb.collection("users").doc(uid).update({
@@ -760,6 +877,222 @@ async function startServer() {
     } catch (err: any) {
       console.error("[Verify Error]:", err);
       return res.status(500).json({ error: "Internal server error." });
+    }
+  });
+
+  app.post("/api/auth/check-email", async (req, res): Promise<any> => {
+    console.log(`[Auth API] /check-email called with body:`, req.body);
+    try {
+      const { email } = req.body;
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.json({ registered: false, error: "Invalid email format" });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+      const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
+
+      const usersByEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
+      if (!usersByEmail.empty) {
+        return res.json({ registered: true });
+      }
+
+      try {
+        await adminAuth.getUserByEmail(email);
+        return res.json({ registered: true });
+      } catch (e: any) {
+        if (e.code !== 'auth/user-not-found') {
+          console.error("Auth check email error:", e);
+        }
+      }
+
+      return res.json({ registered: false });
+    } catch (e) {
+      console.error(`[Auth API] /check-email Error:`, e);
+      return res.status(500).json({ error: "Server error" });
+    }
+  });
+
+  app.post("/api/auth/forgot-password/verify-otp-only", async (req, res): Promise<any> => {
+    console.log(`[Auth API] /forgot-password/verify-otp-only called`);
+    try {
+      const { identifier, otp } = req.body;
+      if (!identifier || !otp) {
+        return res.status(400).json({ error: "Identifier and OTP are required." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      
+      let userDocSnap;
+      if (identifier.includes("@")) {
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
+        if (usersByEmail.empty) {
+          return res.status(404).json({ error: "No account found with this email" });
+        }
+        userDocSnap = usersByEmail.docs[0];
+      } else {
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
+        if (usersByUsername.empty) {
+          return res.status(404).json({ error: "No username found" });
+        }
+        userDocSnap = usersByUsername.docs[0];
+      }
+
+      const userData = userDocSnap.data();
+      const email = userData.email;
+      const uid = userData.uid;
+
+      const otpRef = adminDb.collection("otps").doc(email);
+
+      try {
+        await adminDb.runTransaction(async (transaction) => {
+          const otpDoc = await transaction.get(otpRef);
+          if (!otpDoc.exists) {
+            throw new Error("NO_OTP");
+          }
+          const otpData = otpDoc.data()!;
+          if (otpData.targetUid && otpData.targetUid !== uid) {
+            throw new Error("INVALID_SESSION");
+          }
+          const now = Date.now();
+          if (otpData.expiresAt.toMillis() < now) {
+            transaction.delete(otpRef);
+            throw new Error("EXPIRED");
+          }
+          if (otpData.attempts >= 5) {
+            transaction.delete(otpRef);
+            throw new Error("TOO_MANY_ATTEMPTS");
+          }
+          if (otpData.otp !== otp) {
+            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
+            throw new Error("INVALID_OTP");
+          }
+        });
+      } catch (e: any) {
+        if (e.message === "NO_OTP") {
+          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+        }
+        if (e.message === "INVALID_SESSION") {
+          return res.status(400).json({ error: "Invalid OTP session for this account." });
+        }
+        if (e.message === "EXPIRED") {
+          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+        }
+        if (e.message === "TOO_MANY_ATTEMPTS") {
+          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+        }
+        if (e.message === "INVALID_OTP") {
+          return res.status(400).json({ error: "Invalid OTP. Please try again." });
+        }
+        throw e;
+      }
+
+      return res.json({ success: true, message: "OTP verified. Proceed to password reset." });
+    } catch (err: any) {
+      console.error("[Verify OTP Only Error]:", err);
+      return res.status(500).json({ error: "Internal server error." });
+    }
+  });
+
+  app.post("/api/auth/forgot-password/reset", async (req, res): Promise<any> => {
+    console.log(`[Auth API] /forgot-password/reset called`);
+    try {
+      const { identifier, otp, newPassword } = req.body;
+      if (!identifier || !otp || !newPassword) {
+        return res.status(400).json({ error: "All fields are required." });
+      }
+
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: "Password must be at least 6 characters." });
+      }
+
+      if (!firebaseAdminApp) {
+        return res.status(500).json({ error: "Firebase Admin is not configured." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
+      
+      let userDocSnap;
+      if (identifier.includes("@")) {
+        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
+        if (usersByEmail.empty) {
+          return res.status(404).json({ error: "No account found with this email" });
+        }
+        userDocSnap = usersByEmail.docs[0];
+      } else {
+        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
+        if (usersByUsername.empty) {
+          return res.status(404).json({ error: "No username found" });
+        }
+        userDocSnap = usersByUsername.docs[0];
+      }
+
+      const userData = userDocSnap.data();
+      const email = userData.email;
+      const uid = userData.uid;
+
+      const otpRef = adminDb.collection("otps").doc(email);
+
+      try {
+        await adminDb.runTransaction(async (transaction) => {
+          const otpDoc = await transaction.get(otpRef);
+          if (!otpDoc.exists) {
+            throw new Error("NO_OTP");
+          }
+          const otpData = otpDoc.data()!;
+          if (otpData.targetUid && otpData.targetUid !== uid) {
+            throw new Error("INVALID_SESSION");
+          }
+          const now = Date.now();
+          if (otpData.expiresAt.toMillis() < now) {
+            transaction.delete(otpRef);
+            throw new Error("EXPIRED");
+          }
+          if (otpData.otp !== otp) {
+            throw new Error("INVALID_OTP");
+          }
+          // Delete on success to prevent any replay or double-submit
+          transaction.delete(otpRef);
+        });
+      } catch (e: any) {
+        if (e.message === "NO_OTP") {
+          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+        }
+        if (e.message === "INVALID_SESSION") {
+          return res.status(400).json({ error: "Invalid OTP session for this account." });
+        }
+        if (e.message === "EXPIRED") {
+          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+        }
+        if (e.message === "INVALID_OTP") {
+          return res.status(400).json({ error: "Invalid OTP. Password reset aborted." });
+        }
+        throw e;
+      }
+
+      const salt = await bcrypt.genSalt(10);
+      const passwordHash = await bcrypt.hash(newPassword, salt);
+
+      await adminAuth.updateUser(uid, { password: newPassword });
+
+      await adminDb.collection("users").doc(uid).update({
+        passwordHash: passwordHash,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+
+      otpRateLimit.delete(email);
+
+      return res.json({ success: true, message: "Password has been successfully reset. Please log in with your new password." });
+    } catch (err: any) {
+      console.error("[Reset Password Error]:", err);
+      return res.status(500).json({ error: "Internal server error during password reset." });
     }
   });
 
@@ -956,14 +1289,15 @@ async function startServer() {
       } else {
         console.log(`[Verify Admin] Document NOT found in 'admins' collection for UID: ${uid}`);
         
-        // Auto-grant Super Admin for the creator
-        if (decodedToken.email && decodedToken.email.toLowerCase() === "harivant77@gmail.com" && uid === "FP5vy26AfgV3KXw3VP4C9SN98km2") {
-          console.log(`[Verify Admin] Auto-granting Super Admin to creator: ${decodedToken.email}`);
+        // Auto-grant Super Admin for the creator or test user
+        const emailLower = decodedToken.email?.toLowerCase() || "";
+        if (emailLower === "joshihimanshu8469@gmail.com" || emailLower === "harivant77@gmail.com" || (emailLower && emailLower === "harivant77@gmail.com" && uid === "FP5vy26AfgV3KXw3VP4C9SN98km2")) {
+          console.log(`[Verify Admin] Auto-granting Super Admin to creator/test user: ${emailLower}`);
           await adminDocRef.set({
             role: "admin",
             isActive: true,
             isSuperAdmin: true,
-            email: decodedToken.email,
+            email: emailLower,
             createdAt: new Date().toISOString()
           });
           isAdmin = true;

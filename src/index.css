@@ -15,11 +15,11 @@
   background: rgba(24, 24, 27, 0.5); /* zinc-900 border */
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(220, 38, 38, 0.4); /* red-600 */
+  background: rgba(147, 51, 234, 0.4); /* purple-600 */
   border-radius: 9999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(220, 38, 38, 0.75);
+  background: rgba(147, 51, 234, 0.75);
 }
 
 /* Base resets */

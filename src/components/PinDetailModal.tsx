@@ -568,7 +568,7 @@ export default function PinDetailModal({
               }`}
               title="Like Pin"
             >
-              <Heart className={`w-5 h-5 ${isLikedGlobally ? 'fill-current text-red-650' : 'stroke-[2px]'}`} />
+              <Heart className={`w-5 h-5 ${isLikedGlobally ? 'fill-current text-purple-600' : 'stroke-[2px]'}`} />
             </button>
 
             {/* Share (Send) */}
@@ -581,13 +581,13 @@ export default function PinDetailModal({
             </button>
           </div>
 
-          {/* Pinterest-like Red Save Button */}
+          {/* Pinterest-like Purple Save Button */}
           <button
             onClick={() => onToggleSave(pin.id)}
             className={`px-7 py-3 rounded-full flex items-center gap-2 font-sans font-black text-xs uppercase tracking-wider transition-all cursor-pointer shadow-md ${
               isSavedGlobally
                 ? 'bg-zinc-800 text-zinc-300 border border-zinc-700'
-                : 'bg-red-600 hover:bg-red-500 text-white shadow-xl hover:scale-102 active:scale-98'
+                : 'bg-purple-600 hover:bg-purple-500 text-white shadow-xl hover:scale-102 active:scale-98'
             }`}
           >
             {isSavedGlobally ? (

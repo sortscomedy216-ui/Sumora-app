@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { db, isRealFirebase } from '../firebase';
+import { doc, getDoc } from 'firebase/firestore';
 import { 
   ChevronRight, 
   ChevronLeft,
@@ -352,8 +354,8 @@ export function renderLightTermsOfService() {
 
         <div className="space-y-3 pt-6 border-t border-zinc-200 text-xs font-mono">
           <p className="text-zinc-400 font-bold uppercase">19. CONTACT US</p>
-          <p><span className="text-zinc-400 font-sans">Email:</span> <a href="mailto:vedoworldsupport@gmail.com" className="text-red-650 underline font-bold">vedoworldsupport@gmail.com</a></p>
-          <p><span className="text-zinc-400 font-sans">Website:</span> <a href="https://vedoworld.in" target="_blank" rel="noopener noreferrer" className="text-red-650 underline inline-flex items-center gap-1 font-bold">vedoworld.in <ExternalLink className="w-3 h-3 inline" /></a></p>
+          <p><span className="text-zinc-400 font-sans">Email:</span> <a href="mailto:vedoworldsupport@gmail.com" className="text-purple-600 underline font-bold">vedoworldsupport@gmail.com</a></p>
+          <p><span className="text-zinc-400 font-sans">Website:</span> <a href="https://vedoworld.in" target="_blank" rel="noopener noreferrer" className="text-purple-600 underline inline-flex items-center gap-1 font-bold">vedoworld.in <ExternalLink className="w-3 h-3 inline" /></a></p>
           <p className="text-zinc-500 pt-1 font-sans">Owned and Operated By: <span className="text-zinc-800 font-bold">Himanshu Joshi</span></p>
           <p className="text-zinc-500 font-sans">Product: <span className="text-zinc-800 font-bold">Sumora</span></p>
           <p className="text-zinc-500 font-sans">Company: <span className="text-zinc-800 font-bold">VedoWorld</span></p>
@@ -371,7 +373,7 @@ export function renderLightVersion() {
         <div className="bg-zinc-50 border border-zinc-100 p-6 rounded-2xl space-y-3">
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-zinc-400 font-mono tracking-wider uppercase bg-zinc-200/50 px-2 py-0.5 rounded">App Identifier</span>
-            <span className="text-red-600 font-bold font-mono text-xs">Sumora v1.0.0</span>
+            <span className="text-purple-600 font-bold font-mono text-xs">Sumora v1.0.0</span>
           </div>
           <h4 className="text-lg font-bold text-zinc-950">Initial Public Release</h4>
           <p className="text-zinc-650 text-sm leading-relaxed">
@@ -395,12 +397,12 @@ export function renderLightDeveloper() {
     <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
       <div className="space-y-6">
         <div className="flex items-center gap-4 bg-zinc-50 border border-zinc-100 p-6 rounded-2xl">
-          <div className="w-8 h-8 rounded-full bg-red-500/10 flex items-center justify-center text-red-650 font-black text-xl font-mono shrink-0 select-none">
+          <div className="w-8 h-8 rounded-full bg-purple-500/10 flex items-center justify-center text-purple-600 font-black text-xl font-mono shrink-0 select-none">
             HJ
           </div>
           <div>
             <h3 className="text-lg font-extrabold text-zinc-900 leading-tight">Himanshu Joshi</h3>
-            <p className="text-xs font-semibold tracking-wider text-red-650 uppercase font-mono mt-0.5">
+            <p className="text-xs font-semibold tracking-wider text-purple-600 uppercase font-mono mt-0.5">
               Founder & Owner, VedoWorld
             </p>
           </div>
@@ -427,7 +429,7 @@ export function renderLightWebsite() {
         <div className="bg-zinc-50 border border-zinc-100 p-6 rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[10px] text-zinc-400 font-mono tracking-wider uppercase bg-zinc-200/50 px-2 py-0.5 rounded">URL Link</span>
-            <span className="text-red-650 font-bold font-mono text-xs">Official Portal</span>
+            <span className="text-purple-600 font-bold font-mono text-xs">Official Portal</span>
           </div>
           <a 
             href="https://vedoworld.in" 
@@ -436,7 +438,7 @@ export function renderLightWebsite() {
             className="text-lg sm:text-2xl font-black text-zinc-950 hover:underline inline-flex items-center gap-2 group tracking-tight"
           >
             https://vedoworld.in
-            <ExternalLink className="w-5 h-5 text-red-650 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+            <ExternalLink className="w-5 h-5 text-purple-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
           </a>
           <p className="text-zinc-600 text-sm leading-relaxed">
             Official website of VedoWorld and its products, including Sumora.
@@ -453,7 +455,7 @@ export function renderLightWebsite() {
               href="https://vedoworld.in" 
               target="_blank" 
               rel="noopener noreferrer" 
-              className="text-red-650 font-bold underline hover:text-red-700 font-mono block text-xs"
+              className="text-purple-600 font-bold underline hover:text-purple-750 font-mono block text-xs"
             >
               https://vedoworld.in
             </a>
@@ -556,15 +558,15 @@ export function renderLightSupport() {
       <div className="space-y-5">
         <a 
           href="mailto:vedoworldsupport@gmail.com"
-          className="block bg-zinc-50 border border-zinc-100 hover:border-red-500/20 hover:bg-zinc-50/80 transition-all rounded-2xl p-6 group cursor-pointer"
+          className="block bg-zinc-50 border border-zinc-100 hover:border-purple-500/20 hover:bg-zinc-50/80 transition-all rounded-2xl p-6 group cursor-pointer"
         >
           <div className="flex items-center gap-4">
-            <div className="w-8 h-8 rounded-xl bg-red-500/5 group-hover:bg-red-500/10 flex items-center justify-center text-red-650 transition-colors shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-purple-500/5 group-hover:bg-purple-500/10 flex items-center justify-center text-purple-600 transition-colors shrink-0">
               <Mail className="w-5 h-5" strokeWidth={2} />
             </div>
             <div>
               <p className="text-[10px] text-zinc-400 font-mono tracking-wider uppercase font-semibold">Support Email</p>
-              <p className="text-sm font-black text-zinc-900 group-hover:text-red-650 transition-colors">vedoworldsupport@gmail.com</p>
+              <p className="text-sm font-black text-zinc-900 group-hover:text-purple-600 transition-colors">vedoworldsupport@gmail.com</p>
               <p className="text-xs text-zinc-500 mt-0.5">Expect response within 24-48 hours</p>
             </div>
           </div>
@@ -645,6 +647,39 @@ type SettingSection =
   | 'privacy_api_config'
   | 'privacy_firebase_config';
 
+export function renderCustomDbPage(title: string, content: string, version?: string) {
+  const paragraphs = content.split(/\n\s*\n/).filter(p => p.trim() !== '');
+
+  return (
+    <div className="space-y-8 text-zinc-700 leading-relaxed font-sans text-sm pb-16">
+      {version && (
+        <div className="bg-zinc-50 border border-zinc-100 px-3.5 py-1.5 rounded-lg inline-block text-[11px] font-mono font-bold text-zinc-500">
+          Document Version: {version}
+        </div>
+      )}
+      <div className="space-y-6">
+        {paragraphs.map((p, idx) => {
+          const isHeading = p.trim().match(/^[0-9]+\.\s+[A-Z\s]{4,}/);
+          if (isHeading) {
+            return (
+              <div key={idx} className="space-y-2 mt-4 pt-2">
+                <h4 className="text-sm font-extrabold text-zinc-950 uppercase tracking-widest font-mono">
+                  {p.trim()}
+                </h4>
+              </div>
+            );
+          }
+          return (
+            <p key={idx} className="text-zinc-650 whitespace-pre-line leading-relaxed">
+              {p}
+            </p>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsDrawer({ 
   isOpen, 
   onClose, 
@@ -718,6 +753,61 @@ export default function SettingsDrawer({
   const navHistory = propNavHistory || localNavHistory;
   const setNavHistory = propSetNavHistory || setLocalNavHistory;
   const currentSection = navHistory[navHistory.length - 1];
+
+  const [dbPageData, setDbPageData] = useState<{ title: string; content: string; version: string; published: boolean } | null>(null);
+  const [dbPageLoading, setDbPageLoading] = useState(false);
+
+  useEffect(() => {
+    const SECTION_TO_DOC_ID: Record<string, string> = {
+      'privacy_policy': 'privacy-policy',
+      'terms': 'terms-of-service',
+      'about_version': 'version',
+      'about_dev': 'developer',
+      'about_web': 'website',
+      'help_faq': 'faq',
+      'help_support': 'contact-support'
+    };
+
+    const docId = SECTION_TO_DOC_ID[currentSection];
+    if (!docId) {
+      setDbPageData(null);
+      return;
+    }
+
+    let active = true;
+    const fetchPage = async () => {
+      setDbPageLoading(true);
+      try {
+        if (isRealFirebase && db) {
+          const docRef = doc(db, 'pages', docId);
+          const snap = await getDoc(docRef);
+          if (snap.exists() && active) {
+            const data = snap.data();
+            setDbPageData({
+              title: data.title || '',
+              content: data.content || '',
+              version: data.version || '',
+              published: !!data.published
+            });
+          } else {
+            if (active) setDbPageData(null);
+          }
+        } else {
+          if (active) setDbPageData(null);
+        }
+      } catch (err) {
+        console.warn("Could not load page from Firestore:", err);
+        if (active) setDbPageData(null);
+      } finally {
+        if (active) setDbPageLoading(false);
+      }
+    };
+
+    fetchPage();
+    return () => {
+      active = false;
+    };
+  }, [currentSection]);
 
   const pushSection = (section: SettingSection) => {
     const hashMap: Record<string, string> = {
@@ -825,7 +915,7 @@ export default function SettingsDrawer({
                   }}
                   className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
                 >
-                  <span className="text-zinc-100 group-hover:text-red-400 text-base font-medium tracking-tight">Log out</span>
+                  <span className="text-zinc-100 group-hover:text-purple-400 text-base font-medium tracking-tight">Log out</span>
                 </button>
               </div>
             </div>
@@ -981,7 +1071,7 @@ export default function SettingsDrawer({
                   setSaveSuccessMsg(null);
                 }}
                 placeholder="https://api.sumora.vedoworld.in"
-                className="w-full px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-red-500 font-mono"
+                className="w-full px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-purple-500 font-mono"
               />
             </div>
 
@@ -1021,7 +1111,7 @@ export default function SettingsDrawer({
                     alert("Failed to save: " + err.message);
                   }
                 }}
-                className="flex-1 py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
+                className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
               >
                 Save Config
               </button>
@@ -1060,7 +1150,7 @@ export default function SettingsDrawer({
                   value={fbApiKey}
                   onChange={(e) => { setFbApiKey(e.target.value); setSaveSuccessMsg(null); }}
                   placeholder="AIzaSy..."
-                  className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                  className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                 />
               </div>
 
@@ -1072,7 +1162,7 @@ export default function SettingsDrawer({
                     value={fbProjectId}
                     onChange={(e) => { setFbProjectId(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="my-firebase-project"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
                 <div className="space-y-1">
@@ -1082,7 +1172,7 @@ export default function SettingsDrawer({
                     value={fbAuthDomain}
                     onChange={(e) => { setFbAuthDomain(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="project.firebaseapp.com"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
               </div>
@@ -1095,7 +1185,7 @@ export default function SettingsDrawer({
                     value={fbStorageBucket}
                     onChange={(e) => { setFbStorageBucket(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="project.appspot.com"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
                 <div className="space-y-1">
@@ -1105,7 +1195,7 @@ export default function SettingsDrawer({
                     value={fbMessagingSenderId}
                     onChange={(e) => { setFbMessagingSenderId(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="123456789"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
               </div>
@@ -1118,7 +1208,7 @@ export default function SettingsDrawer({
                     value={fbAppId}
                     onChange={(e) => { setFbAppId(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="1:1234:web:abcd"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
                 <div className="space-y-1">
@@ -1128,7 +1218,7 @@ export default function SettingsDrawer({
                     value={fbMeasurementId}
                     onChange={(e) => { setFbMeasurementId(e.target.value); setSaveSuccessMsg(null); }}
                     placeholder="G-XXXXXX"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-red-500 font-mono"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
                   />
                 </div>
               </div>
@@ -1166,7 +1256,7 @@ export default function SettingsDrawer({
                     alert("Failed to save: " + err.message);
                   }
                 }}
-                className="flex-1 py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
+                className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
               >
                 Save Config
               </button>
@@ -1959,7 +2049,7 @@ export default function SettingsDrawer({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 30 }}
               transition={{ duration: 0.28, ease: 'easeOut' }}
-              className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-red-500/10 selection:text-red-900 font-sans"
+              className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-purple-500/10 selection:text-purple-900 font-sans"
             >
               {/* Header */}
               <div id="full-doc-header" className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white">
@@ -1998,13 +2088,15 @@ export default function SettingsDrawer({
                   {/* Giant Hero Title */}
                   <div className="text-center my-8 sm:my-14 space-y-4 animate-fadeIn">
                     <h1 className="text-[44px] sm:text-[56px] font-black text-zinc-950 tracking-tighter leading-none">
-                      {currentSection === 'privacy_policy' ? 'Privacy Policy' : 
-                       currentSection === 'terms' ? 'Terms of Service' : 
-                       currentSection === 'about_version' ? 'Version' : 
-                       currentSection === 'about_dev' ? 'Developer' : 
-                       currentSection === 'about_web' ? 'Website' : 
-                       currentSection === 'help_faq' ? 'Frequently Asked Questions' : 
-                       currentSection === 'help_support' ? 'Contact Support' : ''}
+                      {dbPageData && dbPageData.published ? dbPageData.title : (
+                        currentSection === 'privacy_policy' ? 'Privacy Policy' : 
+                        currentSection === 'terms' ? 'Terms of Service' : 
+                        currentSection === 'about_version' ? 'Version' : 
+                        currentSection === 'about_dev' ? 'Developer' : 
+                        currentSection === 'about_web' ? 'Website' : 
+                        currentSection === 'help_faq' ? 'Frequently Asked Questions' : 
+                        currentSection === 'help_support' ? 'Contact Support' : ''
+                      )}
                     </h1>
                     <p className="text-xs sm:text-sm font-semibold tracking-wider text-zinc-400 uppercase font-mono">
                       {currentSection === 'privacy_policy' || currentSection === 'terms' ? 'Last Updated: June 2026' : 
@@ -2014,6 +2106,19 @@ export default function SettingsDrawer({
 
                   {/* Render the core content styled perfectly in light mode */}
                   {(() => {
+                    if (dbPageLoading) {
+                      return (
+                        <div className="flex flex-col items-center justify-center py-20 space-y-3">
+                          <div className="w-6 h-6 border-2 border-zinc-200 border-t-zinc-800 rounded-full animate-spin" />
+                          <span className="text-xs font-mono text-zinc-400">Loading live page...</span>
+                        </div>
+                      );
+                    }
+
+                    if (dbPageData && dbPageData.published) {
+                      return renderCustomDbPage(dbPageData.title, dbPageData.content, dbPageData.version);
+                    }
+
                     switch (currentSection) {
                       case 'privacy_policy': return renderLightPrivacyPolicy();
                       case 'terms': return renderLightTermsOfService();

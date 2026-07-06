@@ -148,5 +148,11 @@ service cloud.firestore {
       // Frontend ko Write Permission bilkul nahi
       allow write: if false;
     }
+
+    // 16. Static System Pages Collection
+    match /pages/{pageId} {
+      allow read: if (resource == null) || (resource.data.published == true) || isAdmin();
+      allow write: if isAdmin();
+    }
   }
 }

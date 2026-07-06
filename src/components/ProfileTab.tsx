@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send } from 'lucide-react';
+import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send, FileText, Save, Globe, ChevronRight, RefreshCw } from 'lucide-react';
 import { Pin, User } from '../types';
-import { isRealFirebase, auth, db } from '../firebase';
+import { isRealFirebase, auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { signOut, updateProfile } from 'firebase/auth';
 import { Browser } from '@capacitor/browser';
 
@@ -91,6 +91,95 @@ export default function ProfileTab({
   const [pushPostId, setPushPostId] = useState('');
   const [sendingPush, setSendingPush] = useState(false);
   const [pushResult, setPushResult] = useState<{ success: boolean; message: string; simulated?: boolean; isConfigured?: boolean } | null>(null);
+
+  // Pages Management states
+  const [selectedAdminPageId, setSelectedAdminPageId] = useState<string | null>(null);
+  const [pageTitle, setPageTitle] = useState('');
+  const [pageContent, setPageContent] = useState('');
+  const [pagePublished, setPagePublished] = useState(true);
+  const [pageVersion, setPageVersion] = useState('1.0.0');
+  const [pageIsLoading, setPageIsLoading] = useState(false);
+  const [pageIsSaving, setPageIsSaving] = useState(false);
+  const [pageSaveSuccess, setPageSaveSuccess] = useState(false);
+
+  const SYSTEM_PAGES = [
+    { id: 'contact-support', label: 'Contact Support' },
+    { id: 'developer', label: 'Developer Bio' },
+    { id: 'faq', label: 'FAQ' },
+    { id: 'privacy-policy', label: 'Privacy Policy' },
+    { id: 'terms-of-service', label: 'Terms of Service' },
+    { id: 'version', label: 'Version Info' },
+    { id: 'website', label: 'Website Details' }
+  ];
+
+  const handleSelectAdminPage = async (pageId: string) => {
+    setPageIsLoading(true);
+    setSelectedAdminPageId(pageId);
+    setPageSaveSuccess(false);
+    try {
+      if (isRealFirebase && db) {
+        const docRef = doc(db, 'pages', pageId);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          setPageTitle(data.title || '');
+          setPageContent(data.content || '');
+          setPagePublished(data.published ?? true);
+          setPageVersion(data.version || '1.0.0');
+        } else {
+          const label = SYSTEM_PAGES.find(p => p.id === pageId)?.label || pageId;
+          setPageTitle(label);
+          setPageContent('');
+          setPagePublished(true);
+          setPageVersion('1.0.0');
+        }
+      } else {
+        const label = SYSTEM_PAGES.find(p => p.id === pageId)?.label || pageId;
+        setPageTitle(label);
+        setPageContent('Mock database page content.');
+        setPagePublished(true);
+        setPageVersion('1.0.0');
+      }
+    } catch (err) {
+      console.error("Error loading page:", err);
+      setAdminNotification(`Error loading page from Firestore: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPageIsLoading(false);
+    }
+  };
+
+  const handleSaveAdminPage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAdminPageId) return;
+    setPageIsSaving(true);
+    setPageSaveSuccess(false);
+    try {
+      if (isRealFirebase && db) {
+        const docRef = doc(db, 'pages', selectedAdminPageId);
+        await setDoc(docRef, {
+          title: pageTitle.trim(),
+          content: pageContent,
+          published: pagePublished,
+          version: pageVersion.trim(),
+          lastUpdated: serverTimestamp()
+        }, { merge: true });
+        
+        setPageSaveSuccess(true);
+        setAdminNotification(`Page "${pageTitle}" updated successfully in Firestore!`);
+        setTimeout(() => setPageSaveSuccess(false), 3000);
+      } else {
+        setPageSaveSuccess(true);
+        setAdminNotification(`Saved "${pageTitle}" (Simulation Mode)`);
+        setTimeout(() => setPageSaveSuccess(false), 3000);
+      }
+    } catch (err) {
+      console.error("Error updating page:", err);
+      setAdminNotification(`Save failed! See console or error description.`);
+      handleFirestoreError(err, OperationType.UPDATE, `pages/${selectedAdminPageId}`);
+    } finally {
+      setPageIsSaving(false);
+    }
+  };
 
   // Send Broadcast Push Notification API Call
   const handleSendFcmBroadcast = async (e: React.FormEvent) => {
@@ -441,7 +530,7 @@ export default function ProfileTab({
 
   useEffect(() => {
     if (currentUser) {
-      setTempUsername(dbUserProfile?.name || currentUser.displayName || '');
+      setTempUsername(dbUserProfile?.username || currentUser.displayName?.toLowerCase().replace(/[^a-z0-9_.]/g, '') || '');
       
       // Auto-open username edit mode if displayName is missing or is marked false in dbUserProfile (meaning a brand new user who needs customization)
       if (!currentUser.displayName || (dbUserProfile && dbUserProfile.hasSetCustomUsername === false)) {
@@ -492,49 +581,76 @@ export default function ProfileTab({
     onLogout();
   };
 
-  const handleSaveUsername = async () => {
-    if (!tempUsername.trim()) {
+  const handleSaveProfile = async (newUsername: string, bioVal: string) => {
+    const sanitizedUsername = newUsername.trim().toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    if (!sanitizedUsername) {
       setUsernameMessage("Username cannot be empty!");
       return;
     }
+    if (sanitizedUsername.length < 3) {
+      setUsernameMessage("Username must be at least 3 characters.");
+      return;
+    }
+
     setIsSavingUsername(true);
     setUsernameMessage(null);
-    try {
-      const cleanedName = tempUsername.trim();
-      const generatedUsername = cleanedName.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-      // 1. Sync User data to Firestore users/{uid}
+    try {
       if (isRealFirebase && db && currentUser) {
         const userRef = doc(db, 'users', currentUser.uid);
+
+        // Handle checking username availability if it changed
+        if (sanitizedUsername !== dbUserProfile?.username) {
+          const usernamesRef = collection(db, 'usernames');
+          const q = query(usernamesRef, where('username', '==', sanitizedUsername));
+          const querySnapshot = await getDocs(q);
+          if (!querySnapshot.empty) {
+            setUsernameMessage("Username is already taken.");
+            setIsSavingUsername(false);
+            return;
+          } else {
+            // Delete old username mapping
+            if (dbUserProfile?.username) {
+              const oldUsernameRef = doc(db, 'usernames', dbUserProfile.username);
+              await deleteDoc(oldUsernameRef).catch(() => {});
+            }
+            // Set new username mapping
+            const newUsernameRef = doc(db, 'usernames', sanitizedUsername);
+            await setDoc(newUsernameRef, { uid: currentUser.uid });
+          }
+        }
+
+        // Save username, name (set same as username so no nickname exists), bio, hasSetCustomUsername to users/{uid}
         await setDoc(userRef, {
-          name: cleanedName,
-          username: generatedUsername,
+          name: sanitizedUsername, // No separate nickname exists, set identical to username
+          username: sanitizedUsername,
+          bio: bioVal.trim(),
           hasSetCustomUsername: true
         }, { merge: true });
         console.log("Successfully updated custom user profile inside users/{uid} in Firestore.");
       }
 
-      // 2. Update active Firebase Auth database if currentUser exists (e.g. on web)
+      // Update active Firebase Auth display name if currentUser exists (e.g. on web)
       if (isRealFirebase && auth && auth.currentUser) {
         await updateProfile(auth.currentUser, {
-          displayName: cleanedName
+          displayName: sanitizedUsername
         });
       }
 
-      // 3. Sync local state
+      // Sync local state
       const updatedUser = {
         ...currentUser!,
-        displayName: cleanedName
+        displayName: sanitizedUsername
       };
       // Save revised user back to localStorage for APK local persistence
       localStorage.setItem('sumora_user', JSON.stringify(updatedUser));
       onLogin(updatedUser);
 
       setIsEditingUsername(false);
-      setUsernameMessage("Username saved successfully!");
+      setUsernameMessage("Profile saved successfully!");
       setTimeout(() => setUsernameMessage(null), 4000);
     } catch (err: any) {
-      console.error('Error updating profile displayName:', err);
+      console.error('Error updating profile:', err);
       setUsernameMessage(`Error: ${err.message || String(err)}`);
     } finally {
       setIsSavingUsername(false);
@@ -857,6 +973,180 @@ export default function ProfileTab({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* PAGES MANAGEMENT (ADMIN-ONLY) */}
+            <div className="p-6 bg-zinc-950 border border-zinc-900 rounded-2xl space-y-4 shadow-xl text-left">
+              <div className="border-b border-zinc-900 pb-2 flex items-center justify-between">
+                <h3 className="font-extrabold text-sm text-white flex items-center gap-2 font-sans">
+                  <FileText className="w-4 h-4 text-emerald-400 stroke-[2px]" /> Pages Management
+                </h3>
+                <span className="text-[10px] text-zinc-550 font-mono uppercase tracking-widest">
+                  Real-time page editor
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2">
+                {/* Left Column: Pages List */}
+                <div className="md:col-span-5 space-y-2">
+                  <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider block">SELECT SYSTEM DOCUMENT</span>
+                  <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
+                    {SYSTEM_PAGES.map((page) => {
+                      const isSelected = selectedAdminPageId === page.id;
+                      return (
+                        <button
+                          key={page.id}
+                          type="button"
+                          onClick={() => handleSelectAdminPage(page.id)}
+                          className={`w-full p-3.5 rounded-xl text-left transition-all flex items-center justify-between border cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-500/10 border-emerald-500/40 text-white'
+                              : 'bg-zinc-900/40 border-zinc-900 hover:border-zinc-800 text-zinc-300'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 pr-2">
+                            <h4 className="text-xs font-bold truncate leading-snug">{page.label}</h4>
+                            <span className="text-[9px] font-mono text-zinc-500 block mt-0.5 truncate">{page.id}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <ChevronRight className="w-3.5 h-3.5 opacity-40" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[9.5px] text-zinc-650 leading-relaxed italic">
+                    💡 Click a document above to pull its live content and parameters directly from the firestore collection.
+                  </p>
+                </div>
+
+                {/* Right Column: Editor Workspace */}
+                <div className="md:col-span-7 bg-zinc-900/20 border border-zinc-900 rounded-xl p-5 space-y-4">
+                  {selectedAdminPageId ? (
+                    pageIsLoading ? (
+                      <div className="flex flex-col items-center justify-center py-20 space-y-3">
+                        <RefreshCw className="w-6 h-6 text-emerald-400 animate-spin" />
+                        <span className="text-xs font-mono text-zinc-550">Pulling Document Data...</span>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleSaveAdminPage} className="space-y-4">
+                        {/* Selected Header */}
+                        <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
+                          <div>
+                            <span className="text-[9px] font-mono text-zinc-500 uppercase">Document Workspace</span>
+                            <h4 className="text-xs font-black text-white font-mono mt-0.5">{selectedAdminPageId}</h4>
+                          </div>
+                          {pageSaveSuccess && (
+                            <span className="text-[9.5px] font-bold text-emerald-400 font-mono bg-emerald-950/40 border border-emerald-900 px-2 py-1 rounded">
+                              Saved!
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Title field */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Title</label>
+                          <input
+                            type="text"
+                            required
+                            value={pageTitle}
+                            onChange={(e) => setPageTitle(e.target.value)}
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
+                            placeholder="Enter page title..."
+                          />
+                        </div>
+
+                        {/* Version field */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Version</label>
+                          <input
+                            type="text"
+                            required
+                            value={pageVersion}
+                            onChange={(e) => setPageVersion(e.target.value)}
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
+                            placeholder="e.g. 1.0.0, v2.1"
+                          />
+                        </div>
+
+                        {/* Published toggle */}
+                        <div className="flex items-center justify-between bg-zinc-900/50 border border-zinc-900 p-3 rounded-xl">
+                          <div className="pr-3">
+                            <label className="text-[10px] font-bold text-zinc-300 font-sans block">Published Status</label>
+                            <span className="text-[9px] text-zinc-550 font-mono block mt-0.5">
+                              {pagePublished ? 'Visible to normal users in App' : 'Draft / hidden from users'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPagePublished(!pagePublished)}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+                              pagePublished ? 'bg-emerald-500' : 'bg-zinc-800'
+                            }`}
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                                pagePublished ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {/* Content text area */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Page Content</label>
+                          <textarea
+                            value={pageContent}
+                            onChange={(e) => setPageContent(e.target.value)}
+                            rows={8}
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white font-sans resize-y min-h-[160px]"
+                            placeholder="Type page content here (supports multi-line text)..."
+                          />
+                        </div>
+
+                        {/* Actions Row */}
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-900">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAdminPageId(null)}
+                            className="px-3.5 py-2 rounded-full bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase transition-all cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={pageIsSaving || !pageTitle.trim()}
+                            className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-[10px] font-black uppercase transition-all flex items-center gap-1 cursor-pointer active:scale-97"
+                          >
+                            {pageIsSaving ? (
+                              <>
+                                <RefreshCw className="w-3 h-3 animate-spin" /> Saving...
+                              </>
+                            ) : (
+                              <>
+                                <Save className="w-3.5 h-3.5 stroke-[2.5px]" /> Save Changes
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </form>
+                    )
+                  ) : (
+                    <div className="flex flex-col items-center justify-center py-24 text-center space-y-3.5 px-4">
+                      <div className="w-10 h-10 rounded-full bg-zinc-900 flex items-center justify-center border border-zinc-850">
+                        <FileText className="w-5 h-5 text-zinc-600" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-zinc-300">Document Workspace Idle</h4>
+                        <p className="text-[10px] text-zinc-550 max-w-xs mt-1 leading-normal font-sans">
+                          Select one of the system documents from the list on the left to pull live contents and modify its values.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* PUBLISH NEW PIN CURATION FORM */}
@@ -1455,7 +1745,7 @@ export default function ProfileTab({
                  }}
                  title="Tap to change profile letter"
               >
-                <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-pink-500 via-red-500 to-yellow-500 flex items-center justify-center text-4xl font-bold text-white shadow-lg overflow-hidden border-2 border-zinc-900">
+                <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-purple-600 via-pink-500 to-blue-500 flex items-center justify-center text-4xl font-bold text-white shadow-lg overflow-hidden border-2 border-zinc-900">
                   {dbUserProfile?.photoLetter ? (
                     dbUserProfile.photoLetter
                   ) : (
@@ -1478,7 +1768,7 @@ export default function ProfileTab({
 
             {/* Bio Section */}
             <div className="mb-4 text-sm px-4">
-              <h3 className="font-bold text-white mb-1">{dbUserProfile?.name || currentUser.displayName || 'Sumora User'}</h3>
+              <h3 className="font-bold text-white mb-1">@{dbUserProfile?.username || currentUser.displayName || 'user'}</h3>
               <p className="text-zinc-200 leading-snug whitespace-pre-wrap max-w-xs break-words">
                  {dbUserProfile?.bio || ''}
               </p>
@@ -1534,20 +1824,11 @@ export default function ProfileTab({
                      
                      <div className="space-y-4">
                        <div>
-                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Nickname (Display Name)</label>
-                         <input 
-                           type="text" 
-                           value={tempUsername}
-                           onChange={(e) => setTempUsername(e.target.value)}
-                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500" 
-                         />
-                       </div>
-                       <div>
                          <label className="text-xs text-zinc-400 font-semibold block mb-1">Username (must be available)</label>
                          <input 
                            type="text"
-                           id="editUsernameInput"
-                           defaultValue={dbUserProfile?.username || ''}
+                           value={tempUsername}
+                           onChange={(e) => setTempUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))}
                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500" 
                          />
                        </div>
@@ -1588,41 +1869,7 @@ export default function ProfileTab({
                         <button 
                            onClick={async () => {
                              const bioVal = (document.getElementById('editBioInput') as HTMLTextAreaElement)?.value || '';
-                             const newUsername = (document.getElementById('editUsernameInput') as HTMLInputElement)?.value || '';
-                             
-                             if (isRealFirebase && db && currentUser) {
-                               const userRef = doc(db, 'users', currentUser.uid);
-                               
-                               // Handle checking username availability if it changed
-                               if (newUsername && newUsername !== dbUserProfile?.username) {
-                                  try {
-                                      const usernamesRef = collection(db, 'usernames');
-                                      const q = query(usernamesRef, where('username', '==', newUsername));
-                                      const querySnapshot = await getDocs(q);
-                                      if (!querySnapshot.empty) {
-                                          setUsernameMessage("Username is unavailable.");
-                                          return;
-                                      } else {
-                                          // Delete old username mapping
-                                          if (dbUserProfile?.username) {
-                                              const oldUsernameRef = doc(db, 'usernames', dbUserProfile.username);
-                                              await deleteDoc(oldUsernameRef);
-                                          }
-                                          // Set new username mapping
-                                          const newUsernameRef = doc(db, 'usernames', newUsername);
-                                          await setDoc(newUsernameRef, { uid: currentUser.uid });
-                                          await setDoc(userRef, { username: newUsername }, { merge: true });
-                                      }
-                                  } catch (error) {
-                                      console.error("Error updating username", error);
-                                      setUsernameMessage("Failed to check username availability.");
-                                      return;
-                                  }
-                               }
-
-                               await setDoc(userRef, { bio: bioVal }, { merge: true });
-                             }
-                             handleSaveUsername(); // Saves the Name (tempUsername)
+                             await handleSaveProfile(tempUsername, bioVal);
                            }}
                            disabled={isSavingUsername}
                            className="flex-1 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-bold transition-colors flex justify-center items-center gap-2"

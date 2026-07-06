@@ -138,6 +138,19 @@
         "createdAt": { "type": "string" }
       },
       "required": ["token", "platform", "app", "createdAt"]
+    },
+    "Page": {
+      "title": "System Page Content",
+      "description": "Configurable static pages including terms, support, developer bio and privacy policies managed by Admins",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "published": { "type": "boolean" },
+        "version": { "type": "string" },
+        "lastUpdated": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "published", "version", "lastUpdated"]
     }
   },
   "firestore": {
@@ -180,6 +193,10 @@
     "fcm_tokens/{tokenId}": {
       "schema": "FcmToken",
       "description": "Registered FCM tokens for both guest and authenticated users for multicast broadcast delivery"
+    },
+    "pages/{pageId}": {
+      "schema": "Page",
+      "description": "Administrative static page documents read by all users but modifiable only by authenticated administrators"
     }
   }
 }

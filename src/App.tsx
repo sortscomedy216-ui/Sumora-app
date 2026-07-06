@@ -2043,7 +2043,7 @@ export default function App() {
         </p>
         <button
           onClick={() => window.location.reload()}
-          className="px-6 py-3 rounded-xl bg-red-600 hover:bg-red-750 text-white font-black text-xs cursor-pointer transition-all active:scale-95 tracking-wide"
+          className="px-6 py-3 rounded-xl bg-purple-600 hover:bg-purple-750 text-white font-black text-xs cursor-pointer transition-all active:scale-95 tracking-wide"
         >
           RE-ENTER WORKSPACE
         </button>
@@ -2076,7 +2076,7 @@ export default function App() {
 
   return (
     <div 
-      className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between overflow-x-hidden"
+      className="min-h-screen bg-zinc-950 text-white font-sans selection:bg-purple-600 selection:text-white flex flex-col justify-between overflow-x-hidden"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -2093,14 +2093,14 @@ export default function App() {
           {/* Logo with Red badge */}
           <div className="flex items-center gap-2 cursor-pointer select-none group" onClick={() => { setSelectedCategory('All'); setSearchQuery(''); handleNavigateTab('home'); }}>
             <SumoraLogo className="w-9 h-9 drop-shadow-lg transition-transform duration-300 group-hover:scale-105" />
-            <span className="text-xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-red-500">
+            <span className="text-xl font-black font-sans tracking-tight text-white select-none transition-colors duration-200 group-hover:text-purple-500">
               Sumora
             </span>
           </div>
 
           {/* Desktop Direct Search query box with dynamic autocomplete suggestions */}
-          <div className="hidden md:flex flex-1 max-w-lg items-center bg-zinc-900 border border-zinc-800 rounded-full px-4.5 py-2 group focus-within:border-red-600 focus-within:ring-1 focus-within:ring-red-600 transition-all relative">
-            <SearchIcon className="w-4 h-4 text-zinc-550 mr-2.5 group-focus-within:text-red-500" />
+          <div className="hidden md:flex flex-1 max-w-lg items-center bg-zinc-900 border border-zinc-800 rounded-full px-4.5 py-2 group focus-within:border-purple-600 focus-within:ring-1 focus-within:ring-purple-600 transition-all relative">
+            <SearchIcon className="w-4 h-4 text-zinc-550 mr-2.5 group-focus-within:text-purple-500" />
             <input
               type="text"
               placeholder="Search wallpapers, tattoos, designs..."
@@ -2167,7 +2167,7 @@ export default function App() {
                   }
                 }}
                 title="Add New Curation"
-                className="w-9.5 h-9.5 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-100 hover:text-red-500 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                className="w-9.5 h-9.5 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-100 hover:text-purple-500 hover:scale-105 active:scale-95 transition-all cursor-pointer"
               >
                 <Plus className="w-5 h-5 stroke-[2.5px]" />
               </button>
@@ -2223,7 +2223,7 @@ export default function App() {
                 >
                   <div className="flex items-center gap-2.5 px-4.5 py-2 bg-zinc-900/90 border border-zinc-800 rounded-full shadow-2xl select-none hover:bg-zinc-850">
                     <RefreshCw 
-                      className={`w-3.5 h-3.5 text-red-500 duration-100 ${isManualRefreshing ? 'animate-spin' : ''}`}
+                      className={`w-3.5 h-3.5 text-purple-500 duration-100 ${isManualRefreshing ? 'animate-spin' : ''}`}
                       style={{ transform: isManualRefreshing ? undefined : `rotate(${pullY * 5}deg)` }}
                     />
                     <span className="text-[10px] font-mono tracking-wider text-zinc-300 uppercase">
@@ -2296,7 +2296,7 @@ export default function App() {
                   {finalPinsFeed.length > visiblePinsCount && (
                     <div className="py-8 text-center flex flex-col items-center justify-center gap-2.5">
                       <div className="flex items-center gap-1.5 text-zinc-500 text-[10.5px] font-mono tracking-widest uppercase animate-pulse">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-650 animate-ping"></span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-purple-600 animate-ping"></span>
                         Scroll to discover more... ({finalPinsFeed.length - visiblePinsCount} remaining)
                       </div>
                       <div className="h-0.5 w-16 bg-gradient-to-r from-transparent via-zinc-800 to-transparent"></div>
@@ -2427,11 +2427,11 @@ export default function App() {
               </>
             )}
 
-            {/* Moving red progress line during upload at the absolute bottom */}
+            {/* Moving purple progress line during upload at the absolute bottom */}
             {uploadStatus.status === 'uploading' && (
               <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-zinc-900 overflow-hidden">
                 <motion.div 
-                  className="h-full bg-red-600 rounded-full"
+                  className="h-full bg-purple-600 rounded-full"
                   initial={{ x: "-100%", width: "50%" }}
                   animate={{ x: "200%" }}
                   transition={{ repeat: Infinity, duration: 1.5, ease: "linear" }}
@@ -2625,7 +2625,7 @@ export default function App() {
                 className="w-12 h-12 object-cover rounded-xl border border-zinc-850 shrink-0"
               />
             ) : (
-              <div className="w-12 h-12 bg-zinc-900 flex items-center justify-center rounded-xl border border-zinc-850 text-red-500 shrink-0">
+              <div className="w-12 h-12 bg-zinc-900 flex items-center justify-center rounded-xl border border-zinc-850 text-purple-500 shrink-0">
                 <Bell className="w-5 h-5" />
               </div>
             )}
@@ -2638,7 +2638,7 @@ export default function App() {
                 {inAppToast.message}
               </p>
               {inAppToast.postId && (
-                <span className="inline-block text-[10px] font-bold text-red-500 font-mono mt-1.5 hover:underline">
+                <span className="inline-block text-[10px] font-bold text-purple-500 font-mono mt-1.5 hover:underline">
                   TAP TO VIEW PIN →
                 </span>
               )}
@@ -2734,12 +2734,12 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 30 }}
               transition={{ duration: 0.28, ease: 'easeOut' }}
-              className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-red-500/10 selection:text-red-900 font-sans"
+              className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-purple-500/10 selection:text-purple-900 font-sans"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 shrink-0 bg-white select-none">
                 <div className="flex items-center gap-2">
-                  <SumoraLogo className="w-8 h-8 text-red-650" />
+                  <SumoraLogo className="w-8 h-8 text-purple-600" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
                     {getDocName(docSection)}
                   </span>

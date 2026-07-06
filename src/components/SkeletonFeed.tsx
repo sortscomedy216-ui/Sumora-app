@@ -35,7 +35,7 @@ export default function SkeletonFeed() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans flex flex-col justify-between overflow-x-hidden selection:bg-red-600/30 selection:text-red-500">
+    <div className="min-h-screen bg-black text-white font-sans flex flex-col justify-between overflow-x-hidden selection:bg-purple-600/30 selection:text-purple-500">
       
       {/* Premium Header mimicking Pinterest with our logo and search */}
       <header className="sticky top-0 z-50 bg-black border-b border-zinc-900/40 py-4 px-4 sm:px-6 shrink-0 select-none">
@@ -65,8 +65,8 @@ export default function SkeletonFeed() {
             {/* Conversation / chat option */}
             <button className="w-9.5 h-9.5 rounded-full bg-zinc-900/60 border border-zinc-850/40 flex items-center justify-center text-zinc-400 relative">
               <MessageSquare className="w-4.5 h-4.5" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-650 animate-ping"></span>
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-600"></span>
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-purple-600 animate-ping"></span>
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-purple-600"></span>
             </button>
           </div>
 

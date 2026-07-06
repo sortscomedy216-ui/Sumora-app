@@ -305,7 +305,7 @@ export default function SearchTabContent({
       {/* Search Header Container */}
       <div className="space-y-3">
         <h2 className="text-xl sm:text-2xl font-black text-zinc-100 flex items-center gap-2 tracking-tight">
-          <Search className="w-5 h-5 text-red-500 stroke-[3px]" />
+          <Search className="w-5 h-5 text-purple-500 stroke-[3px]" />
           <span>Search</span>
         </h2>
       </div>
@@ -397,7 +397,7 @@ export default function SearchTabContent({
                         className="w-full h-full object-cover opacity-35 group-hover:opacity-60 group-hover:scale-105 transition-all duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent p-3.5 flex flex-col justify-end">
-                        <span className="text-[9px] text-red-500 font-semibold font-mono tracking-wider">TRENDING</span>
+                        <span className="text-[9px] text-purple-500 font-semibold font-mono tracking-wider">TRENDING</span>
                         <h4 className="font-bold text-xs text-zinc-100 leading-tight mt-0.5 group-hover:text-white">
                           {card.title}
                         </h4>

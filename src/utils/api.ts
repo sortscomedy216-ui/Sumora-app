@@ -6,16 +6,19 @@
 import { Capacitor } from '@capacitor/core';
 
 export function getApiUrl(path: string = ''): string {
-  let baseUrl = import.meta.env.VITE_API_URL || "https://api.sumora.vedoworld.in";
+  let baseUrl = import.meta.env.VITE_API_URL;
   
-  if (typeof window !== 'undefined' && !import.meta.env.VITE_API_URL) {
+  if (!baseUrl && typeof window !== 'undefined') {
     if (!Capacitor.isNativePlatform()) {
       const origin = window.location.origin;
-      // If running in AI Studio preview or local dev, use the current origin
-      if (origin.includes('run.app') || origin.includes('localhost')) {
+      if (origin && origin !== 'null') {
         baseUrl = origin;
       }
     }
+  }
+
+  if (!baseUrl) {
+    baseUrl = "https://api.sumora.vedoworld.in";
   }
 
   baseUrl = baseUrl.replace(/\/$/, '');
