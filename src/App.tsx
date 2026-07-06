@@ -120,6 +120,9 @@ export default function App() {
       if (window.location.search.includes('token=')) {
         return false;
       }
+      if (getDocSectionFromUrl(window.location.pathname, window.location.hash)) {
+        return false;
+      }
     }
     return true;
   });
@@ -127,6 +130,9 @@ export default function App() {
   const [isInitiallyLoading, setIsInitiallyLoading] = useState(() => {
     if (typeof window !== 'undefined') {
       if (window.location.search.includes('token=')) {
+        return false;
+      }
+      if (getDocSectionFromUrl(window.location.pathname, window.location.hash)) {
         return false;
       }
     }
@@ -2836,11 +2842,7 @@ export default function App() {
           };
 
           return (
-            <motion.div
-              initial={{ opacity: 0, y: 30 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 30 }}
-              transition={{ duration: 0.28, ease: 'easeOut' }}
+            <div
               className="fixed inset-0 bg-white text-zinc-900 z-[9999] flex flex-col overflow-hidden selection:bg-purple-500/10 selection:text-purple-900 font-sans"
             >
               {/* Header */}
@@ -2892,7 +2894,7 @@ export default function App() {
                   )}
                 </div>
               </div>
-            </motion.div>
+            </div>
           );
         })()}
       </AnimatePresence>
