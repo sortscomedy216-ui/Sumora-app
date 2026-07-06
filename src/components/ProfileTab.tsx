@@ -101,6 +101,7 @@ export default function ProfileTab({
   const [pageIsLoading, setPageIsLoading] = useState(false);
   const [pageIsSaving, setPageIsSaving] = useState(false);
   const [pageSaveSuccess, setPageSaveSuccess] = useState(false);
+  const [editorTab, setEditorTab] = useState<'edit' | 'preview'>('edit');
 
   const SYSTEM_PAGES = [
     { id: 'contact-support', label: 'Contact Support' },
@@ -116,6 +117,7 @@ export default function ProfileTab({
     setPageIsLoading(true);
     setSelectedAdminPageId(pageId);
     setPageSaveSuccess(false);
+    setEditorTab('edit');
     try {
       if (isRealFirebase && db) {
         const docRef = doc(db, 'pages', pageId);
@@ -1044,66 +1046,171 @@ export default function ProfileTab({
                           )}
                         </div>
 
-                        {/* Title field */}
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Title</label>
-                          <input
-                            type="text"
-                            required
-                            value={pageTitle}
-                            onChange={(e) => setPageTitle(e.target.value)}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
-                            placeholder="Enter page title..."
-                          />
-                        </div>
-
-                        {/* Version field */}
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Version</label>
-                          <input
-                            type="text"
-                            required
-                            value={pageVersion}
-                            onChange={(e) => setPageVersion(e.target.value)}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
-                            placeholder="e.g. 1.0.0, v2.1"
-                          />
-                        </div>
-
-                        {/* Published toggle */}
-                        <div className="flex items-center justify-between bg-zinc-900/50 border border-zinc-900 p-3 rounded-xl">
-                          <div className="pr-3">
-                            <label className="text-[10px] font-bold text-zinc-300 font-sans block">Published Status</label>
-                            <span className="text-[9px] text-zinc-550 font-mono block mt-0.5">
-                              {pagePublished ? 'Visible to normal users in App' : 'Draft / hidden from users'}
-                            </span>
-                          </div>
+                        {/* Interactive Mode Tabs */}
+                        <div className="flex bg-zinc-950 p-1 rounded-xl border border-zinc-900">
                           <button
                             type="button"
-                            onClick={() => setPagePublished(!pagePublished)}
-                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                              pagePublished ? 'bg-emerald-500' : 'bg-zinc-800'
+                            onClick={() => setEditorTab('edit')}
+                            className={`flex-1 py-2 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                              editorTab === 'edit'
+                                ? 'bg-zinc-900 text-white shadow-sm border border-zinc-800'
+                                : 'text-zinc-400 hover:text-white'
                             }`}
                           >
-                            <span
-                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                                pagePublished ? 'translate-x-5' : 'translate-x-0'
-                              }`}
-                            />
+                            <Edit2 className="w-3.5 h-3.5" /> Edit Form
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditorTab('preview')}
+                            className={`flex-1 py-2 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                              editorTab === 'preview'
+                                ? 'bg-zinc-900 text-white shadow-sm border border-zinc-800'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            <Globe className="w-3.5 h-3.5" /> Live Mobile Preview
                           </button>
                         </div>
 
-                        {/* Content text area */}
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Page Content</label>
-                          <textarea
-                            value={pageContent}
-                            onChange={(e) => setPageContent(e.target.value)}
-                            rows={8}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white font-sans resize-y min-h-[160px]"
-                            placeholder="Type page content here (supports multi-line text)..."
-                          />
-                        </div>
+                        {editorTab === 'edit' ? (
+                          <div className="space-y-4 animate-fadeIn">
+                            {/* Title field */}
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Title</label>
+                              <input
+                                type="text"
+                                required
+                                value={pageTitle}
+                                onChange={(e) => setPageTitle(e.target.value)}
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
+                                placeholder="Enter page title..."
+                              />
+                            </div>
+
+                            {/* Version field */}
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Document Version</label>
+                              <input
+                                type="text"
+                                required
+                                value={pageVersion}
+                                onChange={(e) => setPageVersion(e.target.value)}
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white"
+                                placeholder="e.g. 1.0.0, v2.1"
+                              />
+                            </div>
+
+                            {/* Published toggle */}
+                            <div className="flex items-center justify-between bg-zinc-900/50 border border-zinc-900 p-3 rounded-xl">
+                              <div className="pr-3">
+                                <label className="text-[10px] font-bold text-zinc-300 font-sans block">Published Status</label>
+                                <span className="text-[9px] text-zinc-550 font-mono block mt-0.5">
+                                  {pagePublished ? 'Visible to normal users in App' : 'Draft / hidden from users'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setPagePublished(!pagePublished)}
+                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+                                  pagePublished ? 'bg-emerald-500' : 'bg-zinc-800'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                                    pagePublished ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {/* Content text area */}
+                            <div className="space-y-1.5">
+                              <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Page Content</label>
+                              <textarea
+                                value={pageContent}
+                                onChange={(e) => setPageContent(e.target.value)}
+                                rows={8}
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:border-white transition-all text-white font-sans resize-y min-h-[160px]"
+                                placeholder="Type page content here (supports multi-line text)..."
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          /* Highly-crafted Simulated Phone Viewport for the absolute exact UI match of terms of service screen */
+                          <div className="p-1 sm:p-2 bg-zinc-950 border border-zinc-850 rounded-[36px] overflow-hidden shadow-2xl max-w-sm mx-auto my-2 animate-fadeIn">
+                            <div className="bg-white text-zinc-900 aspect-[9/16] rounded-[28px] overflow-hidden flex flex-col relative shadow-inner select-none font-sans border border-zinc-250">
+                              {/* Smartphone Status Bar simulation */}
+                              <div className="bg-white px-5 pt-2 pb-1 flex justify-between items-center text-[10px] font-extrabold font-mono text-zinc-800 border-b border-zinc-100">
+                                <span>3:14 PM</span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[8px] uppercase">4G LTE</span>
+                                  <div className="w-5 h-2.5 border border-zinc-800 rounded-xs p-0.5 flex items-center">
+                                    <div className="w-3.5 h-full bg-zinc-800 rounded-2xs" />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Smartphone App Header (matching Terms of Service screenshot) */}
+                              <div className="bg-white px-4 py-3 flex items-center justify-between border-b border-zinc-100">
+                                <div className="flex items-center gap-3">
+                                  {/* Purple Sumora S Logo Icon */}
+                                  <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm">
+                                    <span className="text-white text-base font-black font-serif italic leading-none">S</span>
+                                  </div>
+                                  <span className="text-[15px] font-black tracking-tight text-zinc-950">{pageTitle || 'Terms of Service'}</span>
+                                </div>
+                                <button type="button" className="p-1.5 hover:bg-zinc-100 rounded-full text-zinc-500">
+                                  <X className="w-4 h-4 stroke-[2.5px]" />
+                                </button>
+                              </div>
+
+                              {/* Table of Contents Accordion bar */}
+                              <div className="bg-zinc-50 px-4 py-2.5 flex items-center justify-between border-b border-zinc-100 text-xs font-semibold text-zinc-700">
+                                <span>Table of contents</span>
+                                <span className="text-zinc-400 font-normal text-lg leading-none">+</span>
+                              </div>
+
+                              {/* Document Body Viewport (Scrollable) */}
+                              <div className="flex-1 overflow-y-auto px-5 py-8 text-left space-y-6">
+                                {/* Giant display heading */}
+                                <div className="text-center space-y-2 mb-8">
+                                  <h1 className="text-[34px] font-black text-zinc-950 tracking-tighter leading-none font-sans">
+                                    {pageTitle || 'Terms of Service'}
+                                  </h1>
+                                  <p className="text-[9.5px] font-black tracking-widest text-zinc-400 uppercase font-mono">
+                                    LAST UPDATED: {pageVersion ? pageVersion.toUpperCase() : 'JUNE 2026'}
+                                  </p>
+                                </div>
+
+                                {/* Formatted Paragraphs matching legal terms layout */}
+                                <div className="space-y-4 text-xs leading-relaxed text-zinc-700">
+                                  {pageContent.trim() ? (
+                                    pageContent.split(/\n\s*\n/).filter(p => p.trim() !== '').map((p, idx) => {
+                                      const isHeading = p.trim().match(/^[0-9]+\.\s+[A-Z\s]{4,}/);
+                                      if (isHeading) {
+                                        return (
+                                          <h4 key={idx} className="text-[11px] font-black text-zinc-950 uppercase tracking-widest pt-3 border-t border-zinc-100 font-mono">
+                                            {p.trim()}
+                                          </h4>
+                                        );
+                                      }
+                                      return (
+                                        <p key={idx} className="whitespace-pre-line text-zinc-650 font-normal">
+                                          {p}
+                                        </p>
+                                      );
+                                    })
+                                  ) : (
+                                    <div className="py-12 text-center space-y-2 text-zinc-400">
+                                      <p className="italic">This document has no content yet.</p>
+                                      <p className="text-[10px]">Type something in the form to see it rendered here.</p>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Actions Row */}
                         <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-900">
