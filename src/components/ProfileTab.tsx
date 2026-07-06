@@ -668,7 +668,7 @@ export default function ProfileTab({
             className="flex flex-col items-center justify-center text-center w-full max-w-sm mx-auto bg-zinc-900/60 p-8 rounded-3xl border border-zinc-800 shadow-2xl overflow-hidden min-h-[300px]"
           >
             <div className="relative mb-6">
-              <SumoraLogo className="w-20 h-20 animate-pulse" />
+              <SumoraLogo className="w-16 h-16 animate-pulse" />
               <div className="absolute inset-0 rounded-full border-4 border-t-white border-zinc-850 animate-spin pointer-events-none" />
             </div>
             <h3 className="text-xl font-black tracking-tight text-white font-sans">
@@ -688,7 +688,7 @@ export default function ProfileTab({
           >
             {/* SVG Logo and Brand name below it */}
             <div className="flex flex-col items-center mb-6">
-              <SumoraLogo className="w-24 h-24 drop-shadow-xl mb-4" />
+              <SumoraLogo className="w-18 h-18 drop-shadow-xl mb-3" />
               <h2 className="text-3xl font-extrabold tracking-tight font-sans text-white">
                 Sumora
               </h2>
