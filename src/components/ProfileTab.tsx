@@ -103,6 +103,12 @@ export default function ProfileTab({
   const [pageSaveSuccess, setPageSaveSuccess] = useState(false);
   const [editorTab, setEditorTab] = useState<'edit' | 'preview'>('edit');
 
+  // Custom pages addition states
+  const [isCreatingNewPage, setIsCreatingNewPage] = useState(false);
+  const [newPageId, setNewPageId] = useState('');
+  const [newPageTitle, setNewPageTitle] = useState('');
+  const [isDeletingPage, setIsDeletingPage] = useState(false);
+
   const SYSTEM_PAGES = [
     { id: 'contact-support', label: 'Contact Support' },
     { id: 'developer', label: 'Developer Bio' },
@@ -113,9 +119,129 @@ export default function ProfileTab({
     { id: 'website', label: 'Website Details' }
   ];
 
+  const [dbPages, setDbPages] = useState<{ id: string; label: string }[]>(SYSTEM_PAGES);
+
+  const fetchAllPages = async () => {
+    if (isRealFirebase && db) {
+      try {
+        const pagesCol = collection(db, 'pages');
+        const snap = await getDocs(pagesCol);
+        const pagesList = snap.docs.map(docSnap => ({
+          id: docSnap.id,
+          label: docSnap.data().title || docSnap.id
+        }));
+        
+        // Merge with system pages to make sure system pages are always listed,
+        // even if they don't exist in the DB yet.
+        const merged = [...SYSTEM_PAGES];
+        pagesList.forEach(p => {
+          if (!merged.some(m => m.id === p.id)) {
+            merged.push(p);
+          } else {
+            const idx = merged.findIndex(m => m.id === p.id);
+            if (idx !== -1) {
+              merged[idx].label = p.label;
+            }
+          }
+        });
+        setDbPages(merged);
+      } catch (err) {
+        console.error("Error loading pages from Firestore:", err);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (currentUser?.isAdmin) {
+      fetchAllPages();
+    }
+  }, [currentUser?.isAdmin]);
+
+  const handleStartCreatePage = () => {
+    setIsCreatingNewPage(true);
+    setSelectedAdminPageId(null);
+    setNewPageId('');
+    setNewPageTitle('');
+    setPageTitle('');
+    setPageContent('');
+    setPagePublished(true);
+    setPageVersion('1.0.0');
+    setEditorTab('edit');
+  };
+
+  const handleCreatePage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const slug = newPageId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    if (!slug || !newPageTitle.trim()) {
+      setAdminNotification("Please enter a valid document slug (URL ID) and title!");
+      return;
+    }
+
+    setPageIsSaving(true);
+    try {
+      if (isRealFirebase && db) {
+        const docRef = doc(db, 'pages', slug);
+        await setDoc(docRef, {
+          title: newPageTitle.trim(),
+          content: `Welcome to ${newPageTitle.trim()}.\n\nThis is a new custom document on Sumora platform.`,
+          published: true,
+          version: '1.0.0',
+          lastUpdated: serverTimestamp()
+        });
+
+        setAdminNotification(`Custom page "${newPageTitle.trim()}" created successfully!`);
+        await fetchAllPages();
+        setIsCreatingNewPage(false);
+        // Select newly created page immediately
+        handleSelectAdminPage(slug);
+      } else {
+        setAdminNotification(`Created "${newPageTitle.trim()}" (Simulation)`);
+        setIsCreatingNewPage(false);
+      }
+    } catch (err) {
+      console.error("Error creating custom page:", err);
+      setAdminNotification(`Failed to create page. See console.`);
+    } finally {
+      setPageIsSaving(false);
+    }
+  };
+
+  const handleDeletePage = async () => {
+    if (!selectedAdminPageId) return;
+    const isSystem = SYSTEM_PAGES.some(p => p.id === selectedAdminPageId);
+    if (isSystem) {
+      setAdminNotification("Cannot delete standard system pages!");
+      return;
+    }
+
+    const confirmDel = window.confirm(`Are you sure you want to delete "${pageTitle}" document? This cannot be undone!`);
+    if (!confirmDel) return;
+
+    setIsDeletingPage(true);
+    try {
+      if (isRealFirebase && db) {
+        await deleteDoc(doc(db, 'pages', selectedAdminPageId));
+        setAdminNotification(`Page "${pageTitle}" deleted successfully!`);
+        setSelectedAdminPageId(null);
+        setPageTitle('');
+        setPageContent('');
+        await fetchAllPages();
+      } else {
+        setAdminNotification(`Deleted "${pageTitle}" (Simulation)`);
+        setSelectedAdminPageId(null);
+      }
+    } catch (err) {
+      console.error("Error deleting custom page:", err);
+      setAdminNotification(`Failed to delete page. See console.`);
+    } finally {
+      setIsDeletingPage(false);
+    }
+  };
+
   const handleSelectAdminPage = async (pageId: string) => {
     setPageIsLoading(true);
     setSelectedAdminPageId(pageId);
+    setIsCreatingNewPage(false);
     setPageSaveSuccess(false);
     setEditorTab('edit');
     try {
@@ -129,14 +255,14 @@ export default function ProfileTab({
           setPagePublished(data.published ?? true);
           setPageVersion(data.version || '1.0.0');
         } else {
-          const label = SYSTEM_PAGES.find(p => p.id === pageId)?.label || pageId;
+          const label = dbPages.find(p => p.id === pageId)?.label || pageId;
           setPageTitle(label);
           setPageContent('');
           setPagePublished(true);
           setPageVersion('1.0.0');
         }
       } else {
-        const label = SYSTEM_PAGES.find(p => p.id === pageId)?.label || pageId;
+        const label = dbPages.find(p => p.id === pageId)?.label || pageId;
         setPageTitle(label);
         setPageContent('Mock database page content.');
         setPagePublished(true);
@@ -990,28 +1116,43 @@ export default function ProfileTab({
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2">
                 {/* Left Column: Pages List */}
-                <div className="md:col-span-5 space-y-2">
-                  <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider block">SELECT SYSTEM DOCUMENT</span>
+                <div className="md:col-span-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider block">SELECT SYSTEM DOCUMENT</span>
+                    <button
+                      type="button"
+                      onClick={handleStartCreatePage}
+                      className="text-[10px] text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 cursor-pointer bg-transparent border-0"
+                    >
+                      <Plus className="w-3 h-3" /> Add Page
+                    </button>
+                  </div>
                   <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
-                    {SYSTEM_PAGES.map((page) => {
+                    {dbPages.map((page) => {
                       const isSelected = selectedAdminPageId === page.id;
+                      const isSystem = SYSTEM_PAGES.some(p => p.id === page.id);
                       return (
                         <button
                           key={page.id}
                           type="button"
                           onClick={() => handleSelectAdminPage(page.id)}
-                          className={`w-full p-3.5 rounded-xl text-left transition-all flex items-center justify-between border cursor-pointer ${
+                          className={`w-full p-3 text-left transition-all flex items-center justify-between border cursor-pointer rounded-xl ${
                             isSelected
-                              ? 'bg-emerald-500/10 border-emerald-500/40 text-white'
-                              : 'bg-zinc-900/40 border-zinc-900 hover:border-zinc-800 text-zinc-300'
+                              ? 'bg-emerald-500/10 border-emerald-500/40 text-white shadow-lg shadow-emerald-500/5'
+                              : 'bg-zinc-900/40 border-zinc-900 hover:border-zinc-850 text-zinc-300'
                           }`}
                         >
                           <div className="min-w-0 flex-1 pr-2">
-                            <h4 className="text-xs font-bold truncate leading-snug">{page.label}</h4>
+                            <div className="flex items-center gap-1.5">
+                              <h4 className="text-xs font-bold truncate leading-snug">{page.label}</h4>
+                              {!isSystem && (
+                                <span className="bg-purple-950 text-purple-300 text-[8px] font-mono px-1 rounded uppercase tracking-wider scale-90 font-black">Custom</span>
+                              )}
+                            </div>
                             <span className="text-[9px] font-mono text-zinc-500 block mt-0.5 truncate">{page.id}</span>
                           </div>
                           <div className="flex items-center gap-1.5 flex-shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <span className={`w-1.5 h-1.5 rounded-full ${isSystem ? 'bg-emerald-500' : 'bg-purple-400 animate-pulse'}`} />
                             <ChevronRight className="w-3.5 h-3.5 opacity-40" />
                           </div>
                         </button>
@@ -1019,13 +1160,65 @@ export default function ProfileTab({
                     })}
                   </div>
                   <p className="text-[9.5px] text-zinc-650 leading-relaxed italic">
-                    💡 Click a document above to pull its live content and parameters directly from the firestore collection.
+                    💡 Click a document above to pull its live content and parameters directly from Firestore, or click "Add Page" to create a new one.
                   </p>
                 </div>
 
                 {/* Right Column: Editor Workspace */}
                 <div className="md:col-span-7 bg-zinc-900/20 border border-zinc-900 rounded-xl p-5 space-y-4">
-                  {selectedAdminPageId ? (
+                  {isCreatingNewPage ? (
+                    <form onSubmit={handleCreatePage} className="space-y-4 animate-fadeIn">
+                      <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
+                        <div>
+                          <span className="text-[9px] font-mono text-zinc-500 uppercase">Create New Page</span>
+                          <h4 className="text-xs font-black text-white font-mono mt-0.5">NEW CUSTOM DOCUMENT</h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsCreatingNewPage(false)}
+                          className="text-[10px] text-zinc-500 hover:text-white bg-transparent border-0 cursor-pointer font-bold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      <div className="space-y-3.5 pt-1">
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block font-bold">Document Slug (URL ID)</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. copyright-policy, about-us"
+                            value={newPageId}
+                            onChange={(e) => setNewPageId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
+                            className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+                          />
+                          <p className="text-[8.5px] text-zinc-550 font-mono">Only alphanumeric characters and hyphens allowed. This will be the database URL identifier.</p>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block font-bold">Document Title</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. Copyright Policy"
+                            value={newPageTitle}
+                            onChange={(e) => setNewPageTitle(e.target.value)}
+                            className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={pageIsSaving}
+                          className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-extrabold text-xs uppercase rounded-xl tracking-wider cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 border-0"
+                        >
+                          {pageIsSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5 animate-pulse" />}
+                          <span>Create Document</span>
+                        </button>
+                      </div>
+                    </form>
+                  ) : selectedAdminPageId ? (
                     pageIsLoading ? (
                       <div className="flex flex-col items-center justify-center py-20 space-y-3">
                         <RefreshCw className="w-6 h-6 text-emerald-400 animate-spin" />
@@ -1153,10 +1346,8 @@ export default function ProfileTab({
                               {/* Smartphone App Header (matching Terms of Service screenshot) */}
                               <div className="bg-white px-4 py-3 flex items-center justify-between border-b border-zinc-100">
                                 <div className="flex items-center gap-3">
-                                  {/* Purple Sumora S Logo Icon */}
-                                  <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm">
-                                    <span className="text-white text-base font-black font-serif italic leading-none">S</span>
-                                  </div>
+                                  {/* Actual Sumora S Logo Icon */}
+                                  <SumoraLogo className="w-7 h-7 rounded-lg overflow-hidden shadow-sm shrink-0" />
                                   <span className="text-[15px] font-black tracking-tight text-zinc-950">{pageTitle || 'Terms of Service'}</span>
                                 </div>
                                 <button type="button" className="p-1.5 hover:bg-zinc-100 rounded-full text-zinc-500">
@@ -1213,19 +1404,33 @@ export default function ProfileTab({
                         )}
 
                         {/* Actions Row */}
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-900">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedAdminPageId(null)}
-                            className="px-3.5 py-2 rounded-full bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase transition-all cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={pageIsSaving || !pageTitle.trim()}
-                            className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-[10px] font-black uppercase transition-all flex items-center gap-1 cursor-pointer active:scale-97"
-                          >
+                        <div className="flex items-center justify-between pt-2 border-t border-zinc-900 w-full">
+                          <div>
+                            {!SYSTEM_PAGES.some(p => p.id === selectedAdminPageId) && (
+                              <button
+                                type="button"
+                                onClick={handleDeletePage}
+                                disabled={isDeletingPage}
+                                className="px-3.5 py-2 rounded-full bg-rose-950/20 hover:bg-rose-900/30 text-rose-400 hover:text-rose-300 border border-rose-900/50 text-[10px] font-black uppercase transition-all cursor-pointer flex items-center gap-1"
+                              >
+                                {isDeletingPage ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                <span>Delete Page</span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAdminPageId(null)}
+                              className="px-3.5 py-2 rounded-full bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase transition-all cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={pageIsSaving || !pageTitle.trim()}
+                              className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-[10px] font-black uppercase transition-all flex items-center gap-1 cursor-pointer active:scale-97 border-0"
+                            >
                             {pageIsSaving ? (
                               <>
                                 <RefreshCw className="w-3 h-3 animate-spin" /> Saving...
@@ -1237,7 +1442,8 @@ export default function ProfileTab({
                             )}
                           </button>
                         </div>
-                      </form>
+                      </div>
+                    </form>
                     )
                   ) : (
                     <div className="flex flex-col items-center justify-center py-24 text-center space-y-3.5 px-4">

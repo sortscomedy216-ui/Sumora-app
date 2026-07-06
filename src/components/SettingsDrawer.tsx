@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db, isRealFirebase } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { 
   ChevronRight, 
   ChevronLeft,
@@ -645,7 +645,8 @@ type SettingSection =
   | 'terms'
   | 'privacy_policy'
   | 'privacy_api_config'
-  | 'privacy_firebase_config';
+  | 'privacy_firebase_config'
+  | string;
 
 export function renderCustomDbPage(title: string, content: string, version?: string) {
   const paragraphs = content.split(/\n\s*\n/).filter(p => p.trim() !== '');
@@ -756,6 +757,41 @@ export default function SettingsDrawer({
 
   const [dbPageData, setDbPageData] = useState<{ title: string; content: string; version: string; published: boolean } | null>(null);
   const [dbPageLoading, setDbPageLoading] = useState(false);
+  const [customPages, setCustomPages] = useState<{ id: string; title: string }[]>([]);
+
+  // Fetch list of published custom pages from Firestore
+  useEffect(() => {
+    if (isOpen && isRealFirebase && db) {
+      const fetchCustomPagesList = async () => {
+        try {
+          const snap = await getDocs(collection(db, 'pages'));
+          const list: { id: string; title: string }[] = [];
+          const systemIds = [
+            'privacy-policy',
+            'terms-of-service',
+            'version',
+            'developer',
+            'website',
+            'faq',
+            'contact-support'
+          ];
+          snap.docs.forEach(docSnap => {
+            const data = docSnap.data();
+            if (data.published && !systemIds.includes(docSnap.id)) {
+              list.push({
+                id: docSnap.id,
+                title: data.title || docSnap.id
+              });
+            }
+          });
+          setCustomPages(list);
+        } catch (err) {
+          console.warn("Error fetching custom pages list for settings menu:", err);
+        }
+      };
+      fetchCustomPagesList();
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     const SECTION_TO_DOC_ID: Record<string, string> = {
@@ -768,7 +804,11 @@ export default function SettingsDrawer({
       'help_support': 'contact-support'
     };
 
-    const docId = SECTION_TO_DOC_ID[currentSection];
+    let docId = SECTION_TO_DOC_ID[currentSection];
+    if (!docId && currentSection && typeof currentSection === 'string' && currentSection.startsWith('db_page_')) {
+      docId = currentSection.replace('db_page_', '');
+    }
+
     if (!docId) {
       setDbPageData(null);
       return;
@@ -810,18 +850,24 @@ export default function SettingsDrawer({
   }, [currentSection]);
 
   const pushSection = (section: SettingSection) => {
-    const hashMap: Record<string, string> = {
-      'privacy_policy': '#/privacy-policy',
-      'terms': '#/terms-of-service',
-      'help_faq': '#/faq',
-      'help_support': '#/support',
-      'about_version': '#/version',
-      'about_dev': '#/developer',
-      'about_web': '#/website'
+    const pathMap: Record<string, string> = {
+      'privacy_policy': '/privacy-policy',
+      'terms': '/terms-of-service',
+      'help_faq': '/faq',
+      'help_support': '/contact-support',
+      'about_version': '/version',
+      'about_dev': '/developer',
+      'about_web': '/website'
     };
 
-    if (hashMap[section]) {
-      window.location.hash = hashMap[section];
+    let path = pathMap[section];
+    if (!path && section && typeof section === 'string' && section.startsWith('db_page_')) {
+      path = '/' + section.replace('db_page_', '');
+    }
+
+    if (path) {
+      window.history.pushState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
       return;
     }
 
@@ -947,6 +993,17 @@ export default function SettingsDrawer({
                   <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Privacy Policy</span>
                   <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
                 </button>
+
+                {customPages.map(page => (
+                  <button 
+                    key={page.id}
+                    onClick={() => pushSection('db_page_' + page.id)}
+                    className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group animate-fadeIn"
+                  >
+                    <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">{page.title}</span>
+                    <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
+                  </button>
+                ))}
 
                 <button 
                   onClick={() => pushSection('about')}
@@ -2056,13 +2113,15 @@ export default function SettingsDrawer({
                 <div className="flex items-center gap-2">
                   <SumoraLogo className="w-8 h-8" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
-                    {currentSection === 'privacy_policy' ? 'Policy' : 
-                     currentSection === 'terms' ? 'Terms' : 
-                     currentSection === 'about_version' ? 'Version' : 
-                     currentSection === 'about_dev' ? 'Developer' : 
-                     currentSection === 'about_web' ? 'Website' : 
-                     currentSection === 'help_faq' ? 'FAQ' : 
-                     currentSection === 'help_support' ? 'Support' : ''}
+                    {dbPageData && dbPageData.published ? dbPageData.title : (
+                      currentSection === 'privacy_policy' ? 'Policy' : 
+                      currentSection === 'terms' ? 'Terms' : 
+                      currentSection === 'about_version' ? 'Version' : 
+                      currentSection === 'about_dev' ? 'Developer' : 
+                      currentSection === 'about_web' ? 'Website' : 
+                      currentSection === 'help_faq' ? 'FAQ' : 
+                      currentSection === 'help_support' ? 'Support' : ''
+                    )}
                   </span>
                 </div>
                 
@@ -2100,7 +2159,8 @@ export default function SettingsDrawer({
                     </h1>
                     <p className="text-xs sm:text-sm font-semibold tracking-wider text-zinc-400 uppercase font-mono">
                       {currentSection === 'privacy_policy' || currentSection === 'terms' ? 'Last Updated: June 2026' : 
-                       currentSection === 'help_faq' || currentSection === 'help_support' ? 'Sumora Support Center' : 'Sumora Ecosystem'}
+                       currentSection === 'help_faq' || currentSection === 'help_support' ? 'Sumora Support Center' : 
+                       dbPageData && dbPageData.version ? `Document Version: ${dbPageData.version}` : 'Sumora Ecosystem'}
                     </p>
                   </div>
 

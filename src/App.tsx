@@ -22,7 +22,8 @@ import SettingsDrawer, {
   renderLightDeveloper, 
   renderLightWebsite, 
   renderLightFaq, 
-  renderLightSupport 
+  renderLightSupport,
+  renderCustomDbPage
 } from './components/SettingsDrawer';
 import { auth, isRealFirebase, db, handleFirestoreError, OperationType } from './firebase';
 import { onAuthStateChanged, signOut, deleteUser, signInWithCustomToken } from 'firebase/auth';
@@ -36,15 +37,36 @@ import { getCloudinaryThumbnailUrl } from './utils/cloudinary';
 import { recordPinView, sortPinsByPersonalizedViews } from './utils/personalization';
 import { getApiUrl } from './utils/api';
 
-const getDocSectionFromHash = (hash: string) => {
+const getDocSectionFromUrl = (pathname: string, hash: string) => {
+  const cleanPath = pathname.replace(/^\//, '').toLowerCase();
+  
+  // Check pathname first
+  if (cleanPath === 'privacy-policy' || cleanPath === 'privacy_policy' || cleanPath === 'privacy') return 'privacy_policy';
+  if (cleanPath === 'terms-of-service' || cleanPath === 'terms_of_service' || cleanPath === 'terms' || cleanPath === 'conditions') return 'terms';
+  if (cleanPath === 'faq' || cleanPath === 'help' || cleanPath === 'faq-page') return 'help_faq';
+  if (cleanPath === 'support' || cleanPath === 'contact' || cleanPath === 'contact-support') return 'help_support';
+  if (cleanPath === 'developer' || cleanPath === 'dev') return 'about_dev';
+  if (cleanPath === 'website' || cleanPath === 'web') return 'about_web';
+  if (cleanPath === 'version') return 'about_version';
+
+  // Check hash as fallback
   const cleanHash = hash.replace(/^#\/?/, '').toLowerCase();
   if (cleanHash === 'privacy-policy' || cleanHash === 'privacy_policy' || cleanHash === 'privacy') return 'privacy_policy';
   if (cleanHash === 'terms-of-service' || cleanHash === 'terms_of_service' || cleanHash === 'terms' || cleanHash === 'conditions') return 'terms';
   if (cleanHash === 'faq' || cleanHash === 'help' || cleanHash === 'faq-page') return 'help_faq';
-  if (cleanHash === 'support' || cleanHash === 'contact') return 'help_support';
+  if (cleanHash === 'support' || cleanHash === 'contact' || cleanHash === 'contact-support') return 'help_support';
   if (cleanHash === 'developer' || cleanHash === 'dev') return 'about_dev';
   if (cleanHash === 'website' || cleanHash === 'web') return 'about_web';
   if (cleanHash === 'version') return 'about_version';
+
+  // Support custom db page slugs
+  if (cleanPath && !cleanPath.includes('.') && cleanPath !== 'home' && cleanPath !== 'search' && cleanPath !== 'upload' && cleanPath !== 'profile' && cleanPath !== 'admin') {
+    return 'db_page_' + cleanPath;
+  }
+  if (cleanHash && !cleanHash.includes('.')) {
+    return 'db_page_' + cleanHash;
+  }
+
   return null;
 };
 
@@ -98,11 +120,6 @@ export default function App() {
       if (window.location.search.includes('token=')) {
         return false;
       }
-      if (window.location.hash) {
-        if (getDocSectionFromHash(window.location.hash)) {
-          return false;
-        }
-      }
     }
     return true;
   });
@@ -111,11 +128,6 @@ export default function App() {
     if (typeof window !== 'undefined') {
       if (window.location.search.includes('token=')) {
         return false;
-      }
-      if (window.location.hash) {
-        if (getDocSectionFromHash(window.location.hash)) {
-          return false;
-        }
       }
     }
     return true;
@@ -183,9 +195,12 @@ export default function App() {
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
 
-  // URL Hash Routing state for page redirect links (Privacy Policy, Terms of Service, FAQ, Support, etc.)
+  // URL Hash/Path Routing state for page redirect links (Privacy Policy, Terms of Service, FAQ, Support, etc.)
   const [urlHash, setUrlHash] = useState(window.location.hash);
+  const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
+  const [hashPageData, setHashPageData] = useState<{ title: string; content: string; version: string; published: boolean } | null>(null);
+  const [hashPageLoading, setHashPageLoading] = useState(false);
 
   const [authSheetAction, setAuthSheetAction] = useState<'like' | 'save' | null>(null);
   
@@ -287,12 +302,79 @@ export default function App() {
   };
 
   useEffect(() => {
-    const handleHashChange = () => {
+    const handleUrlChange = () => {
       setUrlHash(window.location.hash);
+      setCurrentPath(window.location.pathname);
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', handleUrlChange);
+    window.addEventListener('popstate', handleUrlChange);
+    return () => {
+      window.removeEventListener('hashchange', handleUrlChange);
+      window.removeEventListener('popstate', handleUrlChange);
+    };
   }, []);
+
+  useEffect(() => {
+    const docSection = getDocSectionFromUrl(currentPath, urlHash);
+    if (!docSection) {
+      setHashPageData(null);
+      return;
+    }
+
+    const SECTION_TO_DOC_ID: Record<string, string> = {
+      'privacy_policy': 'privacy-policy',
+      'terms': 'terms-of-service',
+      'about_version': 'version',
+      'about_dev': 'developer',
+      'about_web': 'website',
+      'help_faq': 'faq',
+      'help_support': 'contact-support'
+    };
+
+    let docId = SECTION_TO_DOC_ID[docSection];
+    if (!docId && docSection && typeof docSection === 'string' && docSection.startsWith('db_page_')) {
+      docId = docSection.replace('db_page_', '');
+    }
+
+    if (!docId) {
+      setHashPageData(null);
+      return;
+    }
+
+    let active = true;
+    const fetchPage = async () => {
+      setHashPageLoading(true);
+      try {
+        if (isRealFirebase && db) {
+          const docRef = doc(db, 'pages', docId);
+          const snap = await getDoc(docRef);
+          if (snap.exists() && active) {
+            const data = snap.data();
+            setHashPageData({
+              title: data.title || '',
+              content: data.content || '',
+              version: data.version || '',
+              published: data.published ?? true
+            });
+          } else {
+            if (active) setHashPageData(null);
+          }
+        } else {
+          if (active) setHashPageData(null);
+        }
+      } catch (err) {
+        console.warn("Could not load page from Firestore inside App:", err);
+        if (active) setHashPageData(null);
+      } finally {
+        if (active) setHashPageLoading(false);
+      }
+    };
+
+    fetchPage();
+    return () => {
+      active = false;
+    };
+  }, [currentPath, urlHash]);
 
   // Run Push Notifications initialization on App start
   useEffect(() => {
@@ -2672,7 +2754,7 @@ export default function App() {
       {/* Standalone URL Link Document Page Render Overlay */}
       <AnimatePresence>
         {(() => {
-          const docSection = getDocSectionFromHash(urlHash);
+          const docSection = getDocSectionFromUrl(currentPath, urlHash);
           if (!docSection) return null;
 
           const getDocName = (section: string) => {
@@ -2684,7 +2766,12 @@ export default function App() {
               case 'about_web': return 'Website';
               case 'help_faq': return 'FAQ';
               case 'help_support': return 'Support';
-              default: return 'Information';
+              default: {
+                if (section.startsWith('db_page_')) {
+                  return 'Document';
+                }
+                return 'Information';
+              }
             }
           };
 
@@ -2697,7 +2784,12 @@ export default function App() {
               case 'about_web': return 'Website';
               case 'help_faq': return 'Frequently Asked Questions';
               case 'help_support': return 'Contact Support';
-              default: return 'Sumora Ecosystem';
+              default: {
+                if (section.startsWith('db_page_')) {
+                  return 'Document';
+                }
+                return 'Sumora Ecosystem';
+              }
             }
           };
 
@@ -2725,7 +2817,22 @@ export default function App() {
           };
 
           const handleCloseDoc = () => {
-            window.location.hash = '';
+            let changed = false;
+            if (window.location.pathname !== '/') {
+              window.history.pushState(null, '', '/');
+              changed = true;
+            }
+            if (window.location.hash) {
+              window.location.hash = '';
+              changed = true;
+            }
+            if (changed) {
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            } else {
+              // Direct state clear if no URL change was made but state was mismatching
+              setCurrentPath('/');
+              setUrlHash('');
+            }
           };
 
           return (
@@ -2741,7 +2848,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <SumoraLogo className="w-8 h-8 text-purple-600" />
                   <span className="text-[20px] font-extrabold text-zinc-950 tracking-tight leading-none">
-                    {getDocName(docSection)}
+                    {hashPageData && hashPageData.published ? hashPageData.title : getDocName(docSection)}
                   </span>
                 </div>
                 
@@ -2766,14 +2873,23 @@ export default function App() {
                 <div className="max-w-3xl mx-auto w-full">
                   <div className="text-center my-8 sm:my-14 space-y-4">
                     <h1 className="text-[44px] sm:text-[56px] font-black text-zinc-950 tracking-tighter leading-none">
-                      {getDocHeroTitle(docSection)}
+                      {hashPageData && hashPageData.published ? hashPageData.title : getDocHeroTitle(docSection)}
                     </h1>
                     <p className="text-xs sm:text-sm font-semibold tracking-wider text-zinc-450 uppercase font-mono">
-                      {getDocSub(docSection)}
+                      {hashPageData && hashPageData.published && hashPageData.version ? `Document Version: ${hashPageData.version}` : getDocSub(docSection)}
                     </p>
                   </div>
 
-                  {renderDocContent(docSection)}
+                  {hashPageLoading ? (
+                    <div className="flex flex-col items-center justify-center py-20 space-y-3">
+                      <div className="w-6 h-6 border-2 border-zinc-200 border-t-zinc-800 rounded-full animate-spin" />
+                      <span className="text-xs font-mono text-zinc-400">Loading live page...</span>
+                    </div>
+                  ) : hashPageData && hashPageData.published ? (
+                    renderCustomDbPage(hashPageData.title, hashPageData.content, hashPageData.version)
+                  ) : (
+                    renderDocContent(docSection)
+                  )}
                 </div>
               </div>
             </motion.div>
