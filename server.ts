@@ -177,6 +177,262 @@ async function startServer() {
   });
 
   // ==========================================
+  // REAL-TIME MEMORY CACHE FOR PAGES (REDUCES FIRESTORE READ OPERATIONS)
+  // ==========================================
+  const pagesCache = new Map<string, any>();
+
+  const initPagesCache = () => {
+    try {
+      const adminDb = getFirestore();
+      console.log("[Pages Cache] Initializing real-time Firestore listener on 'pages' collection...");
+      
+      adminDb.collection("pages").onSnapshot((snapshot) => {
+        console.log(`[Pages Cache] Received Firestore update for 'pages' collection. Document count: ${snapshot.size}`);
+        pagesCache.clear();
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          pagesCache.set(docSnap.id, {
+            id: docSnap.id,
+            title: data.title || "",
+            content: data.content || "",
+            version: data.version || "",
+            published: data.published ?? true,
+            lastUpdated: data.lastUpdated ? (data.lastUpdated.toDate ? data.lastUpdated.toDate() : data.lastUpdated) : null
+          });
+        });
+        console.log(`[Pages Cache] Cache successfully updated with ${pagesCache.size} pages.`);
+      }, (err) => {
+        console.error("[Pages Cache] Error in Firestore 'pages' listener:", err);
+      });
+    } catch (error: any) {
+      console.error("[Pages Cache] Failed to initialize pages cache:", error?.message);
+    }
+  };
+
+  initPagesCache();
+
+  // GET /api/pages - Returns the full cached list of published pages with content (allows direct prefetching)
+  app.get("/api/pages", (req, res) => {
+    const list: any[] = [];
+    pagesCache.forEach((page) => {
+      if (page.published) {
+        list.push({
+          id: page.id,
+          title: page.title,
+          content: page.content,
+          version: page.version,
+          published: page.published
+        });
+      }
+    });
+    return res.json(list);
+  });
+
+  // GET /api/pages/:id - Returns specific cached page by ID
+  app.get("/api/pages/:id", (req, res) => {
+    const { id } = req.params;
+    const page = pagesCache.get(id);
+    if (!page) {
+      return res.status(404).json({ error: `Page '${id}' not found in server cache.` });
+    }
+    return res.json(page);
+  });
+
+  // ==========================================
+  // REAL-TIME MEMORY CACHE FOR POSTS & DELETED PINS (REDUCES FIRESTORE READ OPERATIONS)
+  // ==========================================
+  const postsCache = new Map<string, any>();
+  const deletedPinsCache = new Set<string>();
+
+  const initPostsAndDeletedCache = () => {
+    try {
+      const adminDb = getFirestore();
+      console.log("[Posts Cache] Initializing real-time Firestore listener on 'posts' collection...");
+      
+      adminDb.collection("posts").onSnapshot((snapshot) => {
+        console.log(`[Posts Cache] Received Firestore update for 'posts' collection. Document count: ${snapshot.size}`);
+        postsCache.clear();
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          postsCache.set(docSnap.id, {
+            id: docSnap.id,
+            title: data.title || "",
+            description: data.caption || data.description || "",
+            imageUrl: data.imageUrl || "",
+            thumbnailUrl: data.thumbnailUrl || undefined,
+            category: data.category || "All",
+            tags: data.tags || [],
+            likesCount: data.likesCount || 0,
+            comments: data.comments || [],
+            author: data.author || {
+              name: "System Admin",
+              avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop"
+            },
+            aspectRatio: data.aspectRatio || "aspect-[3/4]",
+            createdAt: data.createdAt ? (data.createdAt.toDate ? data.createdAt.toDate() : data.createdAt) : new Date()
+          });
+        });
+        console.log(`[Posts Cache] Cache successfully updated with ${postsCache.size} posts.`);
+      }, (err) => {
+        console.error("[Posts Cache] Error in Firestore 'posts' listener:", err);
+      });
+
+      console.log("[Deleted Pins Cache] Initializing Firestore listener on 'deleted_pins' collection...");
+      adminDb.collection("deleted_pins").onSnapshot((snapshot) => {
+        deletedPinsCache.clear();
+        snapshot.forEach((docSnap) => {
+          deletedPinsCache.add(docSnap.id);
+        });
+        console.log(`[Deleted Pins Cache] Cache successfully updated with ${deletedPinsCache.size} deleted pin IDs.`);
+      }, (err) => {
+        console.error("[Deleted Pins Cache] Error in Firestore listener:", err);
+      });
+
+    } catch (error: any) {
+      console.error("[Posts Cache] Failed to initialize posts/deleted cache:", error?.message);
+    }
+  };
+
+  initPostsAndDeletedCache();
+
+  // POST /api/user-interest - Returns smart personalized feed recommended for the user (using Combined Interest Score)
+  app.post("/api/user-interest", (req, res) => {
+    try {
+      const { userId, signals, excludePinIds } = req.body || {};
+      const sig = signals || {};
+      
+      const viewDurations = sig.viewDurations || {};
+      const savedPinIds = sig.savedPinIds || [];
+      const downloadedPinIds = sig.downloadedPinIds || [];
+      const sharedPinIds = sig.sharedPinIds || [];
+      const openedPinIds = sig.openedPinIds || [];
+      const categoryClicks = sig.categoryClicks || {};
+      const tagClicks = sig.tagClicks || {};
+      const searchQueries = sig.searchQueries || [];
+      
+      // Calculate category frequencies from saved, downloaded, shared, opened pins
+      const derivedCategoryFreqs: Record<string, number> = {};
+      const derivedTagFreqs: Record<string, number> = {};
+
+      const excludeSet = new Set(excludePinIds || []);
+      const allActivePosts = Array.from(postsCache.values()).filter(p => !deletedPinsCache.has(p.id) && !excludeSet.has(p.id));
+
+      // Build category frequencies
+      const countFreq = (pinId: string, multiplier: number) => {
+        const p = postsCache.get(pinId);
+        if (p) {
+          derivedCategoryFreqs[p.category] = (derivedCategoryFreqs[p.category] || 0) + multiplier;
+          if (p.tags && Array.isArray(p.tags)) {
+            p.tags.forEach((tag: string) => {
+              if (tag) {
+                derivedTagFreqs[tag] = (derivedTagFreqs[tag] || 0) + multiplier;
+              }
+            });
+          }
+        }
+      };
+
+      savedPinIds.forEach((id: string) => countFreq(id, 3));
+      downloadedPinIds.forEach((id: string) => countFreq(id, 2));
+      sharedPinIds.forEach((id: string) => countFreq(id, 2));
+      openedPinIds.forEach((id: string) => countFreq(id, 1));
+
+      // Calculate Combined Interest Score for each active post
+      const scoredPosts = allActivePosts.map(p => {
+        let score = 0;
+
+        // 1. Category click weight
+        const catClickCount = categoryClicks[p.category] || 0;
+        score += catClickCount * 150;
+
+        // 2. Derived category frequency weight
+        const catFreq = derivedCategoryFreqs[p.category] || 0;
+        score += catFreq * 100;
+
+        // 3. Tag click weight
+        if (p.tags && Array.isArray(p.tags)) {
+          p.tags.forEach((tag: string) => {
+            const tagClickCount = tagClicks[tag] || 0;
+            score += tagClickCount * 80;
+
+            const tagFreq = derivedTagFreqs[tag] || 0;
+            score += tagFreq * 50;
+          });
+        }
+
+        // 4. Search Query match
+        if (searchQueries.length > 0) {
+          const lowerTitle = p.title.toLowerCase();
+          const lowerDesc = p.description.toLowerCase();
+          searchQueries.forEach((q: string) => {
+            if (q) {
+              const lowerQ = q.toLowerCase();
+              if (lowerTitle.includes(lowerQ) || lowerDesc.includes(lowerQ)) {
+                score += 250;
+              }
+              if (p.tags && Array.isArray(p.tags)) {
+                p.tags.forEach((tag: string) => {
+                  if (tag && tag.toLowerCase().includes(lowerQ)) {
+                    score += 200;
+                  }
+                });
+              }
+            }
+          });
+        }
+
+        // 5. Specific interaction with this specific pin
+        const viewDuration = viewDurations[p.id] || 0;
+        if (viewDuration > 0) {
+          score += Math.min(viewDuration / 1000, 30) * 15;
+          if (!savedPinIds.includes(p.id) && viewDuration < 15000) {
+            score -= 100;
+          }
+        } else if (openedPinIds.includes(p.id)) {
+          score -= 50;
+        }
+
+        if (savedPinIds.includes(p.id)) score += 500;
+        if (downloadedPinIds.includes(p.id)) score += 400;
+        if (sharedPinIds.includes(p.id)) score += 300;
+
+        // 6. Introduce small randomness for serendipity (higher when manually refreshing)
+        const randomRange = req.body?.refresh ? 250 : 25;
+        score += Math.random() * randomRange;
+
+        return { post: p, score };
+      });
+
+      // Sort posts by score descending
+      scoredPosts.sort((a, b) => b.score - a.score);
+
+      // Return the top 24 recommended posts to allow caching 10 + progressive loading 14
+      const recommended = scoredPosts.slice(0, 24).map(item => item.post);
+
+      // If we don't have enough posts, fallback to recent posts
+      if (recommended.length < 10) {
+        const sortedByDate = [...allActivePosts].sort((a, b) => {
+          const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return dateB - dateA;
+        });
+        const extra = sortedByDate.slice(0, 24 - recommended.length);
+        extra.forEach(p => {
+          if (!recommended.some(r => r.id === p.id)) {
+            recommended.push(p);
+          }
+        });
+      }
+
+      return res.json({ success: true, recommendedFeed: recommended.slice(0, 24) });
+    } catch (err: any) {
+      console.error("[User Interest API Error]:", err);
+      const allActive = Array.from(postsCache.values()).filter(p => !deletedPinsCache.has(p.id));
+      return res.json({ success: false, recommendedFeed: allActive.slice(0, 24), error: err?.message });
+    }
+  });
+
+  // ==========================================
   // BREVO EMAIL OTP AUTHENTICATION SYSTEM
   // ==========================================
   
@@ -1518,6 +1774,125 @@ async function startServer() {
       await adminDb.collection("users").doc(uid).delete();
       return res.json({ success: true });
     } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
+  // COMPLETE USER DATA PURGE ON DELETING ACCOUNT
+  app.post("/api/user/delete-account-completely", async (req, res): Promise<any> => {
+    if (!firebaseAdminApp) {
+      return res.status(500).json({ error: "Firebase Admin is not configured on this container host." });
+    }
+
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({ error: "Missing or malformed Authorization header." });
+    }
+
+    const idToken = authHeader.split("Bearer ")[1]?.trim();
+    if (!idToken) {
+      return res.status(401).json({ error: "Invalid token format." });
+    }
+
+    const adminAuth = getAuth(firebaseAdminApp);
+    const adminDb = getFirestore(firebaseAdminApp);
+
+    try {
+      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const uid = decodedToken.uid;
+      const email = decodedToken.email || "";
+
+      console.log(`[Account Delete API] Initiating full purge of data for user ${uid} (${email})`);
+
+      // 1. Get user details (like username) from "users" collection
+      let username = "";
+      try {
+        const userDoc = await adminDb.collection("users").doc(uid).get();
+        if (userDoc.exists) {
+          const userData = userDoc.data();
+          if (userData && userData.username) {
+            username = userData.username;
+          }
+        }
+      } catch (err) {
+        console.warn(`[Account Delete API] Failed to fetch user profile for username lookup:`, err);
+      }
+
+      // 2. Delete from "users" collection
+      await adminDb.collection("users").doc(uid).delete();
+      console.log(`[Account Delete API] Deleted document from 'users' for UID ${uid}`);
+
+      // 3. Delete from "usernames" collection to free up the handle
+      if (username) {
+        await adminDb.collection("usernames").doc(username).delete();
+        console.log(`[Account Delete API] Deleted username document from 'usernames' for handle: ${username}`);
+      }
+
+      // 4. Delete all "upload_queue" submissions
+      try {
+        const uploadQueueSnapshot = await adminDb.collection("upload_queue").where("uid", "==", uid).get();
+        const batch = adminDb.batch();
+        uploadQueueSnapshot.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        console.log(`[Account Delete API] Deleted ${uploadQueueSnapshot.size} submissions from 'upload_queue'`);
+      } catch (err) {
+        console.error(`[Account Delete API] Failed to delete 'upload_queue' submissions:`, err);
+      }
+
+      // 5. Delete all "likes"
+      try {
+        const likesSnapshot = await adminDb.collection("likes").where("uid", "==", uid).get();
+        const batch = adminDb.batch();
+        likesSnapshot.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        console.log(`[Account Delete API] Deleted ${likesSnapshot.size} likes from 'likes'`);
+      } catch (err) {
+        console.error(`[Account Delete API] Failed to delete 'likes':`, err);
+      }
+
+      // 6. Delete all "saved_posts"
+      try {
+        const savedPostsSnapshot = await adminDb.collection("saved_posts").where("uid", "==", uid).get();
+        const batch = adminDb.batch();
+        savedPostsSnapshot.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        console.log(`[Account Delete API] Deleted ${savedPostsSnapshot.size} saved posts from 'saved_posts'`);
+      } catch (err) {
+        console.error(`[Account Delete API] Failed to delete 'saved_posts':`, err);
+      }
+
+      // 7. Delete all public "posts" published by this user (where author.email == user's email)
+      if (email) {
+        try {
+          const postsSnapshot = await adminDb.collection("posts").where("author.email", "==", email).get();
+          const batch = adminDb.batch();
+          postsSnapshot.forEach((docSnap) => {
+            batch.delete(docSnap.ref);
+          });
+          await batch.commit();
+          console.log(`[Account Delete API] Deleted ${postsSnapshot.size} published posts from 'posts'`);
+        } catch (err) {
+          console.error(`[Account Delete API] Failed to delete published 'posts':`, err);
+        }
+      }
+
+      // 8. Delete user from Firebase Authentication
+      try {
+        await adminAuth.deleteUser(uid);
+        console.log(`[Account Delete API] Deleted user ${uid} from Firebase Auth`);
+      } catch (err) {
+        console.error(`[Account Delete API] Failed to delete user from Firebase Auth:`, err);
+      }
+
+      return res.json({ success: true, message: "Account and all associated user data deleted completely." });
+    } catch (e: any) {
+      console.error(`[Account Delete API] Error deleting user:`, e);
       return res.status(500).json({ error: e.message });
     }
   });

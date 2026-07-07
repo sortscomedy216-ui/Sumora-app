@@ -1,5 +1,5 @@
 import logoImg from './assets/logo.svg';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
@@ -156,6 +156,16 @@ export default function App() {
       if (getDocSectionFromUrl(window.location.pathname, window.location.hash)) {
         return false;
       }
+      // If we have cached feed, skip initial full-screen skeleton!
+      const cached = localStorage.getItem('sumora_cached_feed');
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return false;
+          }
+        } catch (e) {}
+      }
     }
     return true;
   });
@@ -175,9 +185,33 @@ export default function App() {
   const [settingsNavHistory, setSettingsNavHistory] = useState<any[]>(['main']);
   const settingsNavHistoryRef = useRef<any[]>(['main']);
   const isSettingsOpenRef = useRef(false);
+
+  // Authentication states
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+
+  // Modals management
+  const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
   
   // Custom Pins state (loaded from local state store)
-  const [pins, setPins] = useState<Pin[]>([]);
+  const [pins, setPins] = useState<Pin[]>(() => {
+    if (typeof window !== 'undefined') {
+      const cached = localStorage.getItem('sumora_cached_feed');
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            console.log('[Feed Cache] Loaded initial 10 cached posts instantly from Local Cache.');
+            return parsed;
+          }
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    }
+    return [];
+  });
   const [savedPinIds, setSavedPinIds] = useState<string[]>([]);
   const [inAppToast, setInAppToast] = useState<{
     title: string;
@@ -216,7 +250,7 @@ export default function App() {
 
 
   // Infinite scrollpagination states
-  const [visiblePinsCount, setVisiblePinsCount] = useState(20);
+  const [visiblePinsCount, setVisiblePinsCount] = useState(10);
   const [lastVisibleDoc, setLastVisibleDoc] = useState<any>(null);
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
@@ -272,6 +306,238 @@ export default function App() {
     window.dispatchEvent(new CustomEvent('runtime-trace', { detail: msg }));
   };
 
+  // ==========================================
+  // SMART PREDICTIVE FEED CACHE & USER SIGNAL TRACKING
+  // ==========================================
+  const detailOpenTimeRef = useRef<number>(0);
+  const highestTriggeredIndexRef = useRef<number>(0);
+  const isPrefetchingFeedRef = useRef<boolean>(false);
+  const scrollTrackerRef = useRef<{ lastScrollTop: number; lastScrollTime: number; speedSamples: number[] }>({
+    lastScrollTop: 0,
+    lastScrollTime: Date.now(),
+    speedSamples: []
+  });
+
+  const getLocalSignals = useCallback((): any => {
+    try {
+      const raw = localStorage.getItem('sumora_user_signals');
+      if (raw) return JSON.parse(raw);
+    } catch (e) {
+      console.error(e);
+    }
+    return {
+      viewDurations: {},
+      scrollSpeed: 0,
+      savedPinIds: [],
+      downloadedPinIds: [],
+      sharedPinIds: [],
+      openedPinIds: [],
+      categoryClicks: {},
+      tagClicks: {},
+      searchQueries: [],
+      recentActivities: []
+    };
+  }, []);
+
+  const saveLocalSignals = useCallback((signals: any) => {
+    try {
+      localStorage.setItem('sumora_user_signals', JSON.stringify(signals));
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  const trackUserSignal = useCallback((type: string, value: any) => {
+    const sigs = getLocalSignals();
+    if (type === 'viewDuration') {
+      const { pinId, duration } = value;
+      sigs.viewDurations[pinId] = (sigs.viewDurations[pinId] || 0) + duration;
+    } else if (type === 'scrollSpeed') {
+      sigs.scrollSpeed = Math.round(value);
+    } else if (type === 'save') {
+      if (!sigs.savedPinIds.includes(value)) sigs.savedPinIds.push(value);
+    } else if (type === 'download') {
+      if (!sigs.downloadedPinIds.includes(value)) sigs.downloadedPinIds.push(value);
+    } else if (type === 'share') {
+      if (!sigs.sharedPinIds.includes(value)) sigs.sharedPinIds.push(value);
+    } else if (type === 'openDetail') {
+      if (!sigs.openedPinIds.includes(value)) sigs.openedPinIds.push(value);
+      sigs.recentActivities = [value, ...sigs.recentActivities.filter((x: string) => x !== value)].slice(0, 10);
+    } else if (type === 'category') {
+      sigs.categoryClicks[value] = (sigs.categoryClicks[value] || 0) + 1;
+    } else if (type === 'tag') {
+      sigs.tagClicks[value] = (sigs.tagClicks[value] || 0) + 1;
+    } else if (type === 'search') {
+      sigs.searchQueries = [value, ...sigs.searchQueries.filter((x: string) => x !== value)].slice(0, 5);
+    }
+    saveLocalSignals(sigs);
+  }, [getLocalSignals, saveLocalSignals]);
+
+  // Method to fetch next recommended posts in the background from our memory-cached server API
+  const prefetchNextPosts = useCallback(async (currentPins: Pin[], limit: number = 4) => {
+    if (isPrefetchingFeedRef.current) return;
+    isPrefetchingFeedRef.current = true;
+    console.log(`[Smart Feed Cache] Initiating background prefetch of next ${limit} posts...`);
+    
+    try {
+      const signals = getLocalSignals();
+      const excludeIds = currentPins.map(p => p.id);
+      
+      const response = await fetch('/api/user-interest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser?.uid || 'anonymous',
+          signals,
+          excludePinIds: excludeIds
+        })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && Array.isArray(data.recommendedFeed)) {
+          const freshPosts = data.recommendedFeed.filter((p: any) => !excludeIds.includes(p.id));
+          const nextBatch = freshPosts.slice(0, limit);
+          if (nextBatch.length > 0) {
+            console.log(`[Smart Feed Cache] Prefetched ${nextBatch.length} fresh posts in the background.`);
+            // Update pins state without flickering or resetting anything
+            setPins(prev => {
+              const uniquePrev = prev.filter(p => p && p.id);
+              const nextBatchFiltered = nextBatch.filter((b: Pin) => !uniquePrev.some(p => p.id === b.id));
+              return [...uniquePrev, ...nextBatchFiltered];
+            });
+            // Update visible counts
+            setVisiblePinsCount(prev => prev + nextBatch.length);
+          } else {
+            console.log('[Smart Feed Cache] No new recommendations available, keeping current feed.');
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[Smart Feed Cache] Background prefetch failed:', err);
+    } finally {
+      isPrefetchingFeedRef.current = false;
+    }
+  }, [getLocalSignals, currentUser]);
+
+  // App Backgrounding Handler to download and prepare a brand-new recommended feed of 10 posts
+  const downloadAndCacheFeedForNextLaunch = useCallback(async () => {
+    console.log('[Smart Feed Cache] Preparing recommended feed for next launch in the background...');
+    try {
+      const signals = getLocalSignals();
+      const response = await fetch('/api/user-interest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser?.uid || 'anonymous',
+          signals
+        })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && Array.isArray(data.recommendedFeed) && data.recommendedFeed.length > 0) {
+          const top10 = data.recommendedFeed.slice(0, 10);
+          localStorage.setItem('sumora_cached_feed', JSON.stringify(top10));
+          console.log('[Smart Feed Cache] Successfully saved 10 new predictive thumbnail posts to localStorage.');
+        }
+      }
+    } catch (e) {
+      console.error('[Smart Feed Cache] Background cache generation failed, older cache remains intact:', e);
+    }
+  }, [getLocalSignals, currentUser]);
+
+  // Handle Capacitor & Visibility state changes to generate cache when app is backgrounded
+  useEffect(() => {
+    let appStateListener: any = null;
+
+    const initLifecycleListeners = async () => {
+      // 1. Web visibilitychange event fallback
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') {
+          console.log('[App Lifecycle] Visibility hidden detected. Writing cache...');
+          downloadAndCacheFeedForNextLaunch();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      // 2. Capacitor App State Change listener (for Android / iOS native apps)
+      if (typeof window !== 'undefined' && (window as any).Capacitor) {
+        try {
+          const { App: CapApp } = await import('@capacitor/app');
+          appStateListener = await CapApp.addListener('appStateChange', (state) => {
+            if (!state.isActive) {
+              console.log('[Capacitor App State] App minimized/backgrounded. Writing cache...');
+              downloadAndCacheFeedForNextLaunch();
+            }
+          });
+        } catch (e) {
+          console.log('[Capacitor App Listener] Error or CapApp not present:', e);
+        }
+      }
+
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        if (appStateListener) {
+          appStateListener.remove();
+        }
+      };
+    };
+
+    const cleanupPromise = initLifecycleListeners();
+    return () => {
+      cleanupPromise.then(cleanup => {
+        if (cleanup) cleanup();
+      });
+    };
+  }, [downloadAndCacheFeedForNextLaunch]);
+
+  // Tracks view duration when selectedPin changes
+  useEffect(() => {
+    const startTime = Date.now();
+    const activePin = selectedPin;
+
+    if (activePin) {
+      trackUserSignal('openDetail', activePin.id);
+      if (activePin.category) trackUserSignal('category', activePin.category);
+      if (activePin.tags && Array.isArray(activePin.tags)) {
+        activePin.tags.forEach(t => trackUserSignal('tag', t));
+      }
+    }
+
+    return () => {
+      if (activePin) {
+        const duration = Date.now() - startTime;
+        if (duration > 500) {
+          console.log(`[User Interest Tracking] Tracked view duration for pin ${activePin.id}: ${duration}ms`);
+          trackUserSignal('viewDuration', { pinId: activePin.id, duration });
+        }
+      }
+    };
+  }, [selectedPin, trackUserSignal]);
+
+  // Tracks search query submissions (debounced)
+  useEffect(() => {
+    if (!searchQuery) return;
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) return;
+
+    const timer = setTimeout(() => {
+      console.log(`[User Interest Tracking] Tracked search query signal: "${trimmed}"`);
+      trackUserSignal('search', trimmed);
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, trackUserSignal]);
+
+  // Tracks category clicks
+  useEffect(() => {
+    if (selectedCategory && selectedCategory !== 'All') {
+      console.log(`[User Interest Tracking] Tracked category preference signal: "${selectedCategory}"`);
+      trackUserSignal('category', selectedCategory);
+    }
+  }, [selectedCategory, trackUserSignal]);
+
   // Pull to refresh states
   const [pullY, setPullY] = useState(0);
   const [isPulling, setIsPulling] = useState(false);
@@ -310,7 +576,7 @@ export default function App() {
       setPullY(60); // Lock to active refresh state height
       setIsManualRefreshing(true);
       try {
-        await handleLoadInitialPins();
+        await handleLoadInitialPins(true);
       } catch (err) {
         console.error('[Refresh] Failed to reload pins:', err);
       } finally {
@@ -399,27 +665,22 @@ export default function App() {
         setHashPageLoading(true);
       }
       try {
-        if (isRealFirebase && db) {
-          const docRef = doc(db, 'pages', docId);
-          const snap = await getDoc(docRef);
-          if (snap.exists() && active) {
-            const data = snap.data();
-            const freshData = {
-              title: data.title || '',
-              content: data.content || '',
-              version: data.version || '',
-              published: data.published ?? true
-            };
-            setHashPageData(freshData);
-            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
-          } else {
-            if (active) setHashPageData(null);
-          }
+        const response = await fetch(getApiUrl(`/api/pages/${docId}`));
+        if (response.ok && active) {
+          const data = await response.json();
+          const freshData = {
+            title: data.title || '',
+            content: data.content || '',
+            version: data.version || '',
+            published: data.published ?? true
+          };
+          setHashPageData(freshData);
+          localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
         } else {
           if (active) setHashPageData(null);
         }
       } catch (err) {
-        console.warn("Could not load page from Firestore inside App:", err);
+        console.warn("Could not load page from API inside App:", err);
         if (active) setHashPageData(null);
       } finally {
         if (active) setHashPageLoading(false);
@@ -434,34 +695,31 @@ export default function App() {
 
   // Background prefetch for all database pages to enable instant cached viewing on new tabs / pages
   useEffect(() => {
-    if (!isRealFirebase || !db) return;
-
     const prefetchPages = async () => {
       try {
-        const querySnapshot = await getDocs(collection(db, 'pages'));
-        querySnapshot.forEach((docSnap) => {
-          if (docSnap.exists()) {
-            const docId = docSnap.id;
-            const data = docSnap.data();
+        const response = await fetch(getApiUrl('/api/pages'));
+        if (response.ok) {
+          const list = await response.json();
+          list.forEach((page: any) => {
             const pageInfo = {
-              title: data.title || '',
-              content: data.content || '',
-              version: data.version || '',
-              published: data.published ?? true
+              title: page.title || '',
+              content: page.content || '',
+              version: page.version || '',
+              published: page.published ?? true
             };
-            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(pageInfo));
-          }
-        });
-        console.log("[Prefetch] Successfully preloaded and cached all database pages in localStorage.");
+            localStorage.setItem(`cached_page_${page.id}`, JSON.stringify(pageInfo));
+          });
+          console.log("[Prefetch] Successfully preloaded and cached all database pages in localStorage from backend cache.");
+        }
       } catch (err) {
-        console.warn("[Prefetch] Failed to prefetch database pages:", err);
+        console.warn("[Prefetch] Failed to prefetch database pages from backend:", err);
       }
     };
 
     // Run prefetch after 1.5 seconds to avoid blocking main content loading
     const timer = setTimeout(prefetchPages, 1500);
     return () => clearTimeout(timer);
-  }, [isRealFirebase, db]);
+  }, []);
 
   // Run Push Notifications initialization on App start
   useEffect(() => {
@@ -589,21 +847,41 @@ export default function App() {
       const documentHeight = document.documentElement.scrollHeight;
       const scrollTop = window.scrollY || document.documentElement.scrollTop;
       
-      // Infinite scroll listener triggers when user is within 300px of page end
+      // 1. Calculate and track Scroll Speed
+      const now = Date.now();
+      const deltaY = Math.abs(scrollTop - scrollTrackerRef.current.lastScrollTop);
+      const deltaT = now - scrollTrackerRef.current.lastScrollTime;
+      if (deltaT > 50) {
+        const currentSpeed = (deltaY / deltaT) * 1000;
+        scrollTrackerRef.current.speedSamples.push(currentSpeed);
+        if (scrollTrackerRef.current.speedSamples.length >= 15) {
+          const avgSpeed = scrollTrackerRef.current.speedSamples.reduce((a, b) => a + b, 0) / 15;
+          trackUserSignal('scrollSpeed', avgSpeed);
+          scrollTrackerRef.current.speedSamples = [];
+        }
+        scrollTrackerRef.current.lastScrollTop = scrollTop;
+        scrollTrackerRef.current.lastScrollTime = now;
+      }
+
+      // 2. Progressive background prefetching of the next 4 recommended posts
+      // Trigger when the user is scrolled past 60% of the currently rendered feed height (photo 6 or 7 out of 10)
+      if (documentHeight > windowHeight && (scrollTop + windowHeight) >= (documentHeight * 0.6)) {
+        if (highestTriggeredIndexRef.current < visiblePinsCount) {
+          highestTriggeredIndexRef.current = visiblePinsCount;
+          prefetchNextPosts(pins, 4);
+        }
+      }
+
+      // 3. Fallback standard Infinite scroll pagination (when near the absolute bottom)
       if (documentHeight - windowHeight - scrollTop < 300) {
         setVisiblePinsCount(prev => prev + 20);
         handleLoadMorePins();
       }
     };
     
-    window.addEventListener('scroll', handleScroll);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [activeTab, lastVisibleDoc, isLoadingMore, hasMore]);
-
-  // Authentication states
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [permissionError, setPermissionError] = useState<string | null>(null);
-  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+  }, [activeTab, lastVisibleDoc, isLoadingMore, hasMore, visiblePinsCount, pins, prefetchNextPosts, trackUserSignal]);
 
   // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
   useEffect(() => {
@@ -668,7 +946,6 @@ export default function App() {
   }, []);
   
   // Modals management
-  const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
   const [pinHistory, setPinHistory] = useState<{ pin: Pin; scrollTop: number }[]>([]);
   const [showExitPrompt, setShowExitPrompt] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -931,8 +1208,52 @@ export default function App() {
   };
 
   // 1. Initial Data Setup (with fully dynamic Firestore Paginated queries)
-  const handleLoadInitialPins = async () => {
+  const handleLoadInitialPins = async (isManualRefresh: boolean = false) => {
     let currentDeletedIds = [...deletedPinIds];
+
+    if (isRealFirebase && db) {
+      try {
+        setIsLoadingMore(true);
+        const signals = getLocalSignals();
+        const response = await fetch('/api/user-interest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: currentUser?.uid || 'anonymous',
+            signals,
+            refresh: isManualRefresh
+          })
+        });
+
+        if (response.ok) {
+          const data = await response.json().catch(() => ({}));
+          if (data.success && Array.isArray(data.recommendedFeed) && data.recommendedFeed.length > 0) {
+            console.log('[Smart Feed] Successfully loaded smart personalized feed', isManualRefresh ? '(Manual Refresh)' : '');
+            
+            // Filter out any deleted pin IDs
+            const filtered = data.recommendedFeed.filter((p: any) => !currentDeletedIds.includes(p.id));
+            const mapped = filtered.map((p: any) => ({
+              ...p,
+              thumbnailUrl: p.thumbnailUrl || getCloudinaryThumbnailUrl(p.imageUrl)
+            }));
+
+            setPins(mapped);
+            // Reset progressive loading limits to initial 10
+            setVisiblePinsCount(Math.min(10, mapped.length));
+            
+            // Save this to local cache so next cold start has it!
+            localStorage.setItem('sumora_cached_feed', JSON.stringify(mapped.slice(0, 10)));
+            
+            await preloadPinImages(mapped.slice(0, 10));
+            setIsInitiallyLoading(false);
+            setIsLoadingMore(false);
+            return;
+          }
+        }
+      } catch (apiErr) {
+        console.warn('[Smart Feed] Backend recommended feed fetch failed, falling back to Firestore query:', apiErr);
+      }
+    }
 
     if (!isRealFirebase || !db) {
       // Load custom created pins (backup local representation)
@@ -1480,6 +1801,10 @@ export default function App() {
       return;
     }
 
+    if (!savedPinIds.includes(pinId)) {
+      trackUserSignal('save', pinId);
+    }
+
     if (isRealFirebase && db) {
       const docId = `${currentUser.uid}_${pinId}`;
       const saveRef = doc(db, 'saved_posts', docId);
@@ -1962,42 +2287,27 @@ export default function App() {
 
     try {
       if (isRealFirebase && db && auth?.currentUser) {
-        const uid = auth.currentUser.uid;
-        const userRef = doc(db, 'users', uid);
-        
-        // Backup the current user document data first for potential rollback in case auth deletion fails
-        let userDocData: any = null;
-        try {
-          const userDocSnap = await getDoc(userRef);
-          if (userDocSnap.exists()) {
-            userDocData = userDocSnap.data();
+        const idToken = await auth.currentUser.getIdToken(true);
+        const response = await fetch('/api/user/delete-account-completely', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${idToken}`,
+            'Content-Type': 'application/json'
           }
-        } catch (fetchErr) {
-          console.warn("[Firebase Auth] Could not fetch user data for backup:", fetchErr);
+        });
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          throw new Error(errData?.error || 'Failed to delete account completely on the backend.');
         }
 
-        // Delete Firestore document first
-        await deleteDoc(userRef);
-        console.log('[Firebase Auth] Deleted user document from Firestore');
-
-        try {
-          // Attempt to delete user auth credentials
-          await deleteUser(auth.currentUser);
-          console.log('[Firebase Auth] Deleted user authentication credentials');
-        } catch (authErr: any) {
-          console.error('[Firebase Auth] deleteUser failed, rolling back Firestore user document:', authErr);
-          // Rollback Firestore user document to preserve data integrity
-          if (userDocData) {
-            await setDoc(userRef, userDocData);
-            console.log('[Firebase Auth] Successfully restored Firestore user document.');
-          }
-          throw authErr;
-        }
+        console.log('[Delete Account] Backend data successfully purged.');
+        await auth.signOut();
       }
     } catch (err: any) {
-      console.error('[Firebase Auth] Failed to delete account from backend:', err);
+      console.error('[Delete Account] Failed to delete account completely:', err);
       let friendlyMessage = err?.message || "Failed to delete account from backend. Please try again.";
-      if (err?.code === 'auth/requires-recent-login' || String(err).includes('requires-recent-login')) {
+      if (String(err).includes('requires-recent-login') || err?.code === 'auth/requires-recent-login') {
         friendlyMessage = "For security reasons, this sensitive action requires a recent login. Please log out and back in, then try again.";
       }
       alert(friendlyMessage);
@@ -2010,6 +2320,12 @@ export default function App() {
     setSavedPinIds([]);
     setUserLikes({});
     setIsSettingsOpen(false);
+    
+    // Also clear all client-side local storages
+    localStorage.removeItem('sumora_cached_feed');
+    localStorage.removeItem('sumora_user_signals');
+    localStorage.removeItem('sumora_deleted_pin_ids');
+    localStorage.removeItem('sumora_custom_created_pins');
   };
 
   const handleDeletePin = async (pinId: string) => {
@@ -2477,46 +2793,58 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="space-y-6"
+              className="space-y-6 relative min-h-[500px]"
             >
-              {/* PULL TO REFRESH INTERACTIVE PROGRESS ENGINE */}
-              {(pullY > 0 || isManualRefreshing) && (
-                <motion.div 
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: pullY > 0 ? pullY : 56, opacity: 1 }}
-                  onClick={async () => {
-                    if (isManualRefreshing) return;
-                    setIsManualRefreshing(true);
-                    setPullY(60);
-                    try {
-                      await handleLoadInitialPins();
-                    } catch (e) {
-                      console.error(e);
-                    } finally {
-                      setTimeout(() => {
-                        setIsManualRefreshing(false);
-                        setPullY(0);
-                      }, 800);
-                    }
-                  }}
-                  className="w-full overflow-hidden flex items-center justify-center transition-all bg-zinc-950/20 border border-zinc-900 border-dashed rounded-2xl cursor-pointer p-1 active:scale-[0.99]"
-                >
-                  <div className="flex items-center gap-2.5 px-4.5 py-2 bg-zinc-900/90 border border-zinc-800 rounded-full shadow-2xl select-none hover:bg-zinc-850">
-                    <RefreshCw 
-                      className={`w-3.5 h-3.5 text-purple-500 duration-100 ${isManualRefreshing ? 'animate-spin' : ''}`}
-                      style={{ transform: isManualRefreshing ? undefined : `rotate(${pullY * 5}deg)` }}
-                    />
-                    <span className="text-[10px] font-mono tracking-wider text-zinc-300 uppercase">
-                      {isManualRefreshing 
-                        ? 'Refreshing pins...' 
-                        : pullY >= 60 
-                          ? 'Release to load' 
-                          : 'Pull down or tap to refresh'
+              {/* PULL TO REFRESH INTERACTIVE PROGRESS ENGINE (Sleek Purple 3-Dots Overlay) */}
+              <AnimatePresence>
+                {(pullY > 0 || isManualRefreshing) && (
+                  <motion.div 
+                    initial={{ y: -30, opacity: 0, scale: 0.8 }}
+                    animate={{ 
+                      y: pullY > 0 ? Math.min(40, pullY) : 20, 
+                      opacity: pullY > 0 ? Math.min(1, pullY / 40) : 1,
+                      scale: 1
+                    }}
+                    exit={{ y: -30, opacity: 0, scale: 0.8 }}
+                    transition={{ type: 'spring', stiffness: 350, damping: 25 }}
+                    className="absolute left-1/2 -translate-x-1/2 top-0 z-50 cursor-pointer pointer-events-auto"
+                    onClick={async () => {
+                      if (isManualRefreshing) return;
+                      setIsManualRefreshing(true);
+                      setPullY(60);
+                      try {
+                        await handleLoadInitialPins(true);
+                      } catch (e) {
+                        console.error(e);
+                      } finally {
+                        setTimeout(() => {
+                          setIsManualRefreshing(false);
+                          setPullY(0);
+                        }, 800);
                       }
-                    </span>
-                  </div>
-                </motion.div>
-              )}
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 px-5 py-3.5 bg-zinc-950/90 border border-purple-500/40 backdrop-blur-md rounded-full shadow-[0_0_20px_rgba(147,51,234,0.3)] select-none">
+                      {/* 3 Purple Dots with staggered bouncing animation */}
+                      <motion.span 
+                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0 }}
+                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                      />
+                      <motion.span 
+                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0.15 }}
+                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                      />
+                      <motion.span 
+                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0.3 }}
+                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
               {/* Real-time description note indicator if filtered */}
               {(selectedCategory !== 'All' || searchQuery) && (
                 <div className="flex items-center justify-between p-3.5 bg-zinc-900/60 border border-zinc-850 rounded-2xl">
@@ -2799,6 +3127,8 @@ export default function App() {
             isLikedGlobally={!!userLikes[selectedPin.id]}
             onToggleLike={handleToggleLikePin}
             autoScrollToTop={!isBackNavigatingRef.current}
+            onDownload={(pinId) => trackUserSignal('download', pinId)}
+            onShare={(pinId) => trackUserSignal('share', pinId)}
           />
         )}
       </AnimatePresence>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db, isRealFirebase } from '../firebase';
 import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
+import { getApiUrl } from '../utils/api';
 import { 
   ChevronRight, 
   ChevronLeft,
@@ -759,32 +760,34 @@ export default function SettingsDrawer({
   const [dbPageLoading, setDbPageLoading] = useState(false);
   const [customPages, setCustomPages] = useState<{ id: string; title: string }[]>([]);
 
-  // Fetch list of published custom pages from Firestore
+  // Fetch list of published custom pages from backend cache
   useEffect(() => {
-    if (isOpen && isRealFirebase && db) {
+    if (isOpen) {
       const fetchCustomPagesList = async () => {
         try {
-          const snap = await getDocs(collection(db, 'pages'));
-          const list: { id: string; title: string }[] = [];
-          const systemIds = [
-            'privacy-policy',
-            'terms-of-service',
-            'version',
-            'developer',
-            'website',
-            'faq',
-            'contact-support'
-          ];
-          snap.docs.forEach(docSnap => {
-            const data = docSnap.data();
-            if (data.published && !systemIds.includes(docSnap.id)) {
-              list.push({
-                id: docSnap.id,
-                title: data.title || docSnap.id
-              });
-            }
-          });
-          setCustomPages(list);
+          const response = await fetch(getApiUrl('/api/pages'));
+          if (response.ok) {
+            const data = await response.json();
+            const list: { id: string; title: string }[] = [];
+            const systemIds = [
+              'privacy-policy',
+              'terms-of-service',
+              'version',
+              'developer',
+              'website',
+              'faq',
+              'contact-support'
+            ];
+            data.forEach((page: any) => {
+              if (page.published && !systemIds.includes(page.id)) {
+                list.push({
+                  id: page.id,
+                  title: page.title || page.id
+                });
+              }
+            });
+            setCustomPages(list);
+          }
         } catch (err) {
           console.warn("Error fetching custom pages list for settings menu:", err);
         }
@@ -837,27 +840,22 @@ export default function SettingsDrawer({
       }
 
       try {
-        if (isRealFirebase && db) {
-          const docRef = doc(db, 'pages', docId);
-          const snap = await getDoc(docRef);
-          if (snap.exists() && active) {
-            const data = snap.data();
-            const freshData = {
-              title: data.title || '',
-              content: data.content || '',
-              version: data.version || '',
-              published: !!data.published
-            };
-            setDbPageData(freshData);
-            localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
-          } else {
-            if (active) setDbPageData(null);
-          }
+        const response = await fetch(getApiUrl(`/api/pages/${docId}`));
+        if (response.ok && active) {
+          const data = await response.json();
+          const freshData = {
+            title: data.title || '',
+            content: data.content || '',
+            version: data.version || '',
+            published: !!data.published
+          };
+          setDbPageData(freshData);
+          localStorage.setItem(`cached_page_${docId}`, JSON.stringify(freshData));
         } else {
           if (active) setDbPageData(null);
         }
       } catch (err) {
-        console.warn("Could not load page from Firestore:", err);
+        console.warn("Could not load page from backend:", err);
         if (active) setDbPageData(null);
       } finally {
         if (active) setDbPageLoading(false);
@@ -967,20 +965,9 @@ export default function SettingsDrawer({
       case 'main':
         return (
           <div className="space-y-6">
-            {/* Minimal flat list strictly in the visual style of the shared mockup */}
-            <div className="space-y-0.5">
-              <button 
-                onClick={() => pushSection('privacy_data')}
-                className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
-              >
-                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Privacy and data</span>
-                <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
-              </button>
-            </div>
-
             {/* Login Group */}
             <div>
-              <span className="text-[12.5px] text-zinc-400 font-medium px-5 mb-1.5 block select-none">Login</span>
+              <span className="text-[12.5px] text-zinc-400 font-medium px-5 mb-1.5 block select-none">Account Actions</span>
               <div className="space-y-0.5">
                 {/* Flat Option with no chevron as requested by the mockup style */}
                 <button 
@@ -993,6 +980,13 @@ export default function SettingsDrawer({
                   className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
                 >
                   <span className="text-zinc-100 group-hover:text-purple-400 text-base font-medium tracking-tight">Log out</span>
+                </button>
+                <button 
+                  onClick={() => pushSection('privacy_delete')}
+                  className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group animate-fadeIn"
+                >
+                  <span className="text-zinc-100 group-hover:text-red-400 text-base font-medium tracking-tight">Delete Account</span>
+                  <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
@@ -2038,6 +2032,26 @@ export default function SettingsDrawer({
               className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
             >
               <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Website</span>
+              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
+            </button>
+            <button 
+              onClick={() => pushSection('privacy_api_config')}
+              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
+            >
+              <div className="flex flex-col">
+                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Server API Config</span>
+                <span className="text-[11px] text-zinc-400">Custom backend domain configuration</span>
+              </div>
+              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
+            </button>
+            <button 
+              onClick={() => pushSection('privacy_firebase_config')}
+              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
+            >
+              <div className="flex flex-col">
+                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Firebase Configuration</span>
+                <span className="text-[11px] text-zinc-400">Configure your Firestore and Google Auth keys</span>
+              </div>
               <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
             </button>
           </div>

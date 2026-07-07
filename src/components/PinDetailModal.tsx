@@ -20,6 +20,8 @@ interface PinDetailModalProps {
   isLikedGlobally?: boolean;
   onToggleLike?: (pinId: string) => void;
   autoScrollToTop?: boolean;
+  onDownload?: (pinId: string) => void;
+  onShare?: (pinId: string) => void;
 }
 
 export default function PinDetailModal({
@@ -34,7 +36,9 @@ export default function PinDetailModal({
   onEditPin,
   isLikedGlobally = false,
   onToggleLike,
-  autoScrollToTop = true
+  autoScrollToTop = true,
+  onDownload,
+  onShare
 }: PinDetailModalProps) {
   const [likesCount, setLikesCount] = useState(pin.likesCount);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -406,6 +410,10 @@ export default function PinDetailModal({
     const shareUrl = getShareUrl();
     const shareTitle = pin.title;
 
+    if (onShare) {
+      onShare(pin.id);
+    }
+
     console.log("[Native Share Trigger] Attempting sharing...");
 
     // 1. Try Capacitor native Share (Android / iOS)
@@ -451,6 +459,9 @@ export default function PinDetailModal({
   };
 
   const handleDownloadImage = async () => {
+    if (onDownload) {
+      onDownload(pin.id);
+    }
     try {
       const response = await fetch(pin.imageUrl);
       const blob = await response.blob();

@@ -117,11 +117,26 @@ jobs:
           sed -i 's/8.2.1/8.14.3/g' gradle/wrapper/gradle-wrapper.properties || true
           sed -i 's/8.2.1/8.13.0/g' build.gradle || true
 
-      - name: Assemble Debug APK using Gradle
+      - name: Decode Keystore File
+        env:
+          SUMORA_KEYSTORE_BASE64: ${{ secrets.SUMORA_KEYSTORE }}
+        run: |
+          if [ ! -z "$SUMORA_KEYSTORE_BASE64" ]; then
+            echo "Decoding SUMORA_KEYSTORE secret into android/app/sumora-release.jks..."
+            echo "$SUMORA_KEYSTORE_BASE64" | base64 --decode > android/app/sumora-release.jks
+          else
+            echo "WARNING: SUMORA_KEYSTORE secret is not defined or is empty! Release build will not be signed."
+          fi
+
+      - name: Assemble Debug and Release APK / AAB using Gradle
+        env:
+          SUMORA_KEYSTORE_PASSWORD: ${{ secrets.SUMORA_KEYSTORE_PASSWORD }}
+          SUMORA_KEY_ALIAS: ${{ secrets.SUMORA_KEY_ALIAS }}
+          SUMORA_KEY_PASSWORD: ${{ secrets.SUMORA_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew clean assembleDebug --no-build-cache
+          ./gradlew clean assembleDebug assembleRelease bundleRelease --no-build-cache
 
       - name: Print Android Debug Keystore Fingerprints (SHA-1 & SHA-256)
         run: |
@@ -133,16 +148,56 @@ jobs:
           ./gradlew signingReport
           echo "================================================================================"
 
-      - name: Locate and Rename Artifact
+      - name: Locate and Rename Artifacts
         run: |
           mkdir -p build-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk build-output/Sumora-v1.0.0-debug.apk
-          echo "Successfully prepared Sumora-v1.0.0-debug.apk"
+          
+          # Debug APK
+          if [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk build-output/Sumora-v1.1.0-debug.apk
+            echo "Successfully prepared Sumora-v1.1.0-debug.apk"
+          else
+            echo "Debug APK not found!"
+          fi
+          
+          # Release APK
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk build-output/Sumora-v1.1.0-release.apk
+            echo "Successfully prepared Sumora-v1.1.0-release.apk"
+          else
+            echo "Release APK not found! Checking alternative names..."
+            find android/app/build/outputs/apk/release/ -name "*.apk" -exec cp {} build-output/Sumora-v1.1.0-release.apk \;
+          fi
+          
+          # Release AAB (Android App Bundle)
+          if [ -f "android/app/build/outputs/bundle/release/app-release.aab" ]; then
+            cp android/app/build/outputs/bundle/release/app-release.aab build-output/Sumora-v1.1.0-release.aab
+            echo "Successfully prepared Sumora-v1.1.0-release.aab"
+          else
+            echo "Release AAB not found! Checking alternative names..."
+            find android/app/build/outputs/bundle/release/ -name "*.aab" -exec cp {} build-output/Sumora-v1.1.0-release.aab \;
+          fi
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Sumora-v1.0.0-debug.apk
-          path: build-output/Sumora-v1.0.0-debug.apk
-          if-no-files-found: error
+          name: Sumora-v1.1.0-debug.apk
+          path: build-output/Sumora-v1.1.0-debug.apk
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sumora-v1.1.0-release.apk
+          path: build-output/Sumora-v1.1.0-release.apk
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload Release AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sumora-v1.1.0-release.aab
+          path: build-output/Sumora-v1.1.0-release.aab
+          if-no-files-found: warn
           retention-days: 7
