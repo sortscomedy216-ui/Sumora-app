@@ -2088,10 +2088,10 @@ async function startServer() {
   });
 
   // DEDICATED APK DOWNLOAD ROUTE: Serves real Android installation binaries securely with strict MIME headers
-  app.get(["/sumora.apk", "/sumora-app.apk"], (req, res) => {
+  app.get("/sumora.apk", (req, res) => {
     const apkPath = path.join(process.cwd(), "public", "sumora.apk");
     res.setHeader("Content-Type", "application/vnd.android.package-archive");
-    res.setHeader("Content-Disposition", 'attachment; filename="sumora-app.apk"');
+    res.setHeader("Content-Disposition", 'attachment; filename="sumora.apk"');
     res.sendFile(apkPath, (err) => {
       if (err) {
         console.error("[APK Download] Failed to send apk file:", err);

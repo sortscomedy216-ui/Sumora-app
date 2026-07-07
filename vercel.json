@@ -8,6 +8,10 @@
   ],
   "rewrites": [
     {
+      "source": "/sumora.apk",
+      "destination": "/sumora.apk"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
