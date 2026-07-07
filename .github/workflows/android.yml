@@ -98,8 +98,13 @@ jobs:
       - name: Sync Web Code into Capacitor Android Client
         run: npx cap sync android
 
-      - name: Generate Native Android Assets
-        run: npx capacitor-assets generate
+      - name: Clean and Generate Native Android Assets
+        run: |
+          echo "Cleaning up any old or corrupted launcher/splash PNG and WEBP files under android/app/src/main/res/ to prevent AAPT compilation errors..."
+          find android/app/src/main/res -type f \( -name "*.png" -o -name "*.webp" \) -delete
+          
+          echo "Generating fresh, uncorrupted native assets from pristine SVG sources..."
+          npx capacitor-assets generate --android
 
       - name: Clear Gradle Cache
         run: rm -rf ~/.gradle/caches
