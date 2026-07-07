@@ -37,7 +37,8 @@ android {
                 keyPassword != null && !keyPassword.trim().isEmpty()) {
                 signingConfig signingConfigs.release
             } else {
-                println "WARNING: Keystore file or signing environment variables (SUMORA_KEYSTORE_PASSWORD, SUMORA_KEY_ALIAS, SUMORA_KEY_PASSWORD) are missing, empty, or incomplete. Release build will be UNSIGNED."
+                println "WARNING: Keystore file or signing environment variables (SUMORA_KEYSTORE_PASSWORD, SUMORA_KEY_ALIAS, SUMORA_KEY_PASSWORD) are missing, empty, or incomplete. Release build will fall back to using DEBUG signing configuration so it remains installable for testing."
+                signingConfig signingConfigs.debug
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

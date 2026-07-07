@@ -128,9 +128,9 @@ jobs:
         run: |
           if [ ! -z "$SUMORA_KEYSTORE_BASE64" ]; then
             echo "Decoding SUMORA_KEYSTORE secret into android/app/sumora-release.jks..."
-            echo "$SUMORA_KEYSTORE_BASE64" | base64 --decode > android/app/sumora-release.jks
+            printf "%s" "$SUMORA_KEYSTORE_BASE64" | base64 --decode > android/app/sumora-release.jks
           else
-            echo "WARNING: SUMORA_KEYSTORE secret is not defined or is empty! Release build will not be signed."
+            echo "WARNING: SUMORA_KEYSTORE secret is not defined or is empty! Release build will fall back to signing with the debug key."
           fi
 
       - name: Assemble Debug and Release APK / AAB using Gradle
