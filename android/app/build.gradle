@@ -26,8 +26,18 @@ android {
     }
     buildTypes {
         release {
-            if (file("sumora-release.jks").exists() || System.getenv("SUMORA_KEYSTORE_PASSWORD") != null) {
+            def keystoreFile = file("sumora-release.jks")
+            def storePassword = System.getenv("SUMORA_KEYSTORE_PASSWORD")
+            def keyAlias = System.getenv("SUMORA_KEY_ALIAS")
+            def keyPassword = System.getenv("SUMORA_KEY_PASSWORD")
+            
+            if (keystoreFile.exists() && 
+                storePassword != null && !storePassword.trim().isEmpty() && 
+                keyAlias != null && !keyAlias.trim().isEmpty() && 
+                keyPassword != null && !keyPassword.trim().isEmpty()) {
                 signingConfig signingConfigs.release
+            } else {
+                println "WARNING: Keystore file or signing environment variables (SUMORA_KEYSTORE_PASSWORD, SUMORA_KEY_ALIAS, SUMORA_KEY_PASSWORD) are missing, empty, or incomplete. Release build will be UNSIGNED."
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
