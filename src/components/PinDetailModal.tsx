@@ -530,10 +530,6 @@ export default function PinDetailModal({
             >
               <ArrowLeft className="w-5 h-5 stroke-[2.5px]" />
             </button>
-
-            <span className="pointer-events-auto text-[10px] font-sans font-black tracking-widest text-white select-none bg-black/55 border border-white/10 px-4 py-2 rounded-full backdrop-blur-md uppercase">
-              {pin.category}
-            </span>
           </div>
 
           {/* Uncropped main photo with high fps hardware accelerated pinch-zoom and bounds control */}
@@ -679,11 +675,6 @@ export default function PinDetailModal({
                     aspectRatioClassName={rp.aspectRatio || 'aspect-[3/4]'}
                     className="group-hover:scale-102 transition-transform duration-700 ease-out"
                   />
-                  <div className="absolute inset-0 bg-black/40 transition-opacity duration-300 opacity-0 group-hover:opacity-100 p-2.5 flex flex-col justify-end rounded-2xl">
-                    <span className="bg-zinc-950/80 text-zinc-100 text-[9px] font-bold px-2 py-0.5 rounded-full w-max">
-                      {rp.category}
-                    </span>
-                  </div>
                 </div>
               </div>
             )}

@@ -2087,6 +2087,19 @@ async function startServer() {
     }
   });
 
+  // DEDICATED APK DOWNLOAD ROUTE: Serves real Android installation binaries securely with strict MIME headers
+  app.get(["/sumora.apk", "/sumora-app.apk"], (req, res) => {
+    const apkPath = path.join(process.cwd(), "public", "sumora.apk");
+    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    res.setHeader("Content-Disposition", 'attachment; filename="sumora-app.apk"');
+    res.sendFile(apkPath, (err) => {
+      if (err) {
+        console.error("[APK Download] Failed to send apk file:", err);
+        res.status(404).send("Sumora App is currently compiling or update in progress. Please try again in a few moments!");
+      }
+    });
+  });
+
   // FRONTEND ROUTER INTERCEPT: Serve assets or Vite development server middleware
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

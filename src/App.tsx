@@ -1,7 +1,7 @@
 import logoImg from './assets/logo.svg';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check } from 'lucide-react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check, Download } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
@@ -135,6 +135,18 @@ export default function App() {
     window.location.origin.includes('capacitor://') || 
     (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
   );
+
+  const [showDownloadBanner, setShowDownloadBanner] = useState(false);
+
+  useEffect(() => {
+    const isNativeApp = isMobileApk || Capacitor.isNativePlatform();
+    if (typeof window !== 'undefined' && !isNativeApp) {
+      const timer = setTimeout(() => {
+        setShowDownloadBanner(true);
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [isMobileApk]);
 
   const [showSplash, setShowSplash] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -558,8 +570,8 @@ export default function App() {
 
     if (diffY > 0 && Math.abs(diffY) > Math.abs(diffX) && window.scrollY === 0) {
       setIsPulling(true);
-      // Dampened elastical factor
-      const distance = Math.min(100, diffY * 0.35);
+      // Dampened elastical factor (scaled down and tighter)
+      const distance = Math.min(60, diffY * 0.25);
       setPullY(distance);
       if (distance > 10 && preventFn) {
         preventFn();
@@ -572,8 +584,8 @@ export default function App() {
     pullStartRef.current = null;
     setIsPulling(false);
 
-    if (pullY >= 60) {
-      setPullY(60); // Lock to active refresh state height
+    if (pullY >= 35) {
+      setPullY(35); // Lock to active refresh state height (more compact)
       setIsManualRefreshing(true);
       try {
         await handleLoadInitialPins(true);
@@ -2801,8 +2813,8 @@ export default function App() {
                   <motion.div 
                     initial={{ y: -30, opacity: 0, scale: 0.8 }}
                     animate={{ 
-                      y: pullY > 0 ? Math.min(40, pullY) : 20, 
-                      opacity: pullY > 0 ? Math.min(1, pullY / 40) : 1,
+                      y: pullY > 0 ? Math.min(25, pullY) : 12, 
+                      opacity: pullY > 0 ? Math.min(1, pullY / 25) : 1,
                       scale: 1
                     }}
                     exit={{ y: -30, opacity: 0, scale: 0.8 }}
@@ -2811,7 +2823,7 @@ export default function App() {
                     onClick={async () => {
                       if (isManualRefreshing) return;
                       setIsManualRefreshing(true);
-                      setPullY(60);
+                      setPullY(35);
                       try {
                         await handleLoadInitialPins(true);
                       } catch (e) {
@@ -2824,22 +2836,22 @@ export default function App() {
                       }
                     }}
                   >
-                    <div className="flex items-center gap-1.5 px-5 py-3.5 bg-zinc-950/90 border border-purple-500/40 backdrop-blur-md rounded-full shadow-[0_0_20px_rgba(147,51,234,0.3)] select-none">
+                    <div className="flex items-center gap-1 px-3 py-2 bg-zinc-950/90 border border-purple-500/35 backdrop-blur-md rounded-full shadow-[0_0_12px_rgba(147,51,234,0.25)] select-none">
                       {/* 3 Purple Dots with staggered bouncing animation */}
                       <motion.span 
-                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        animate={isManualRefreshing ? { y: [0, -4, 0] } : { y: 0 }}
                         transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0 }}
-                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                        className="w-1.5 h-1.5 rounded-full bg-purple-500"
                       />
                       <motion.span 
-                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        animate={isManualRefreshing ? { y: [0, -4, 0] } : { y: 0 }}
                         transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0.15 }}
-                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                        className="w-1.5 h-1.5 rounded-full bg-purple-500"
                       />
                       <motion.span 
-                        animate={isManualRefreshing ? { y: [0, -6, 0] } : { y: 0 }}
+                        animate={isManualRefreshing ? { y: [0, -4, 0] } : { y: 0 }}
                         transition={{ repeat: Infinity, duration: 0.6, ease: "easeInOut", delay: 0.3 }}
-                        className="w-2.5 h-2.5 rounded-full bg-purple-500"
+                        className="w-1.5 h-1.5 rounded-full bg-purple-500"
                       />
                     </div>
                   </motion.div>
@@ -3072,7 +3084,7 @@ export default function App() {
           className={`flex flex-col items-center justify-center p-1.5 rounded-full transition-all cursor-pointer relative ${
             activeTab === 'search' ? 'text-white scale-110' : 'text-zinc-500 hover:text-zinc-400'
           }`}
-          title="Search category"
+          title="Search"
         >
           <SearchIcon className="w-5.5 h-5.5" />
           {activeTab === 'search' && (
@@ -3387,7 +3399,57 @@ export default function App() {
         })()}
       </AnimatePresence>
 
+      {/* WEB DOWNLOAD APP BANNER POP-UP */}
+      <AnimatePresence>
+        {showDownloadBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: 150 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 150 }}
+            transition={{ type: "spring", damping: 30, stiffness: 300 }}
+            className="fixed bottom-0 left-0 right-0 md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:max-w-md bg-white border-t md:border border-zinc-200/80 shadow-[0_-10px_40px_rgba(0,0,0,0.12)] md:rounded-3xl p-5 z-[50] select-none text-zinc-900"
+          >
+            {/* Close Button X (top right) */}
+            <button
+              onClick={() => {
+                setShowDownloadBanner(false);
+              }}
+              className="absolute top-4 right-4 p-2 hover:bg-zinc-100/80 rounded-full text-zinc-400 hover:text-zinc-700 transition-all cursor-pointer border border-transparent"
+              title="Dismiss"
+            >
+              <X className="w-5 h-5" />
+            </button>
 
+            {/* Content Area */}
+            <div className="flex items-start gap-4 pr-8">
+              {/* App Icon (Squircle shape, premium style) */}
+              <div className="w-14 h-14 bg-purple-50 border border-purple-100 flex items-center justify-center rounded-2xl shrink-0 shadow-sm">
+                <SumoraLogo className="w-9 h-9 text-purple-600" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-extrabold text-zinc-900 tracking-tight">
+                  Sumora Android App
+                </h4>
+                <p className="text-xs text-zinc-500 font-semibold leading-relaxed">
+                  Better experience ke liye Sumora App download karein
+                </p>
+              </div>
+            </div>
+
+            {/* Download Button (placed below) */}
+            <div className="mt-5">
+              <a
+                href="/sumora.apk"
+                download="sumora.apk"
+                className="w-full flex items-center justify-center gap-2 py-3.5 bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white text-sm font-bold rounded-2xl shadow-[0_4px_18px_rgba(124,58,237,0.3)] transition-all cursor-pointer text-center"
+              >
+                <Download className="w-4 h-4 stroke-[2.5]" />
+                Download App
+              </a>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

@@ -348,11 +348,11 @@ export default function SearchTabContent({
 
       {/* Professional Search Filters Pill Interface */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hidden">
-        {(['All', 'Photos', 'Categories', 'Tags'] as const).map(filter => (
+        {(['All', 'Photos', 'Tags'] as const).map(filter => (
           <button
             key={filter}
             onClick={() => {
-              setSelectedFilter(filter);
+              setSelectedFilter(filter as any);
               setVisibleCount(8);
             }}
             className={`px-4 py-2 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -377,37 +377,6 @@ export default function SearchTabContent({
             transition={{ duration: 0.25 }}
             className="space-y-6"
           >
-            {/* Trending Curated Categories list (renders only if we have active categories/hubs) */}
-            {activeTrendingHubs.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-[10.5px] font-bold text-zinc-400 font-mono tracking-widest uppercase flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-emerald-500" /> Dynamic Trending Hubs
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                  {activeTrendingHubs.map(card => (
-                    <div
-                      key={card.title}
-                      onClick={() => setInputValue(card.query)}
-                      className="relative h-28 rounded-2xl overflow-hidden cursor-pointer group bg-zinc-900 border border-zinc-800/60 hover:border-zinc-700 transition-all"
-                    >
-                      <img
-                        src={card.bg}
-                        alt={card.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover opacity-35 group-hover:opacity-60 group-hover:scale-105 transition-all duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/10 to-transparent p-3.5 flex flex-col justify-end">
-                        <span className="text-[9px] text-purple-500 font-semibold font-mono tracking-wider">TRENDING</span>
-                        <h4 className="font-bold text-xs text-zinc-100 leading-tight mt-0.5 group-hover:text-white">
-                          {card.title}
-                        </h4>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Popular tags selection pills */}
             {activePopularTags.length > 0 ? (
               <div className="space-y-3">
