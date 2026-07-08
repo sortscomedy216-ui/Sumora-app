@@ -25,14 +25,17 @@ export interface Pin {
     name: string;
     avatar: string;
     email?: string;
+    uid?: string;
   };
   link?: string;
   likesCount: number;
   comments: Comment[];
   category: string;
-  aspectRatio: "aspect-[3/4]" | "aspect-[1/1]" | "aspect-[2/3]" | "aspect-[9/16]" | "aspect-[4/5]";
+  aspectRatio: string;
   tags: string[];
   createdAt?: any;
+  isUploadQueueItem?: boolean;
+  moderationStatus?: string;
 }
 
 export interface FirebaseSDKConfig {

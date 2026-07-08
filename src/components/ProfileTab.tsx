@@ -38,7 +38,7 @@ interface ProfileTabProps {
   allPins: Pin[];
   onSelectPin: (pin: Pin) => void;
   onToggleSave: (pinId: string, event: React.MouseEvent<any>) => void;
-  onDeletePin?: (pinId: string) => void;
+  onDeletePin?: (pinId: string, isQueueItem?: boolean) => void;
   onEditPin?: (pinId: string, updatedFields: Partial<Pin>) => void;
   onAddPin?: (newPin: Pin) => void;
   permissionError?: string | null;
@@ -108,6 +108,7 @@ export default function ProfileTab({
   const [newPageId, setNewPageId] = useState('');
   const [newPageTitle, setNewPageTitle] = useState('');
   const [isDeletingPage, setIsDeletingPage] = useState(false);
+  const [deleteConfirmInfo, setDeleteConfirmInfo] = useState<{ isOpen: boolean; type: 'page' | 'upload'; id: string; title: string; isApproved?: boolean } | null>(null);
 
   const SYSTEM_PAGES = [
     { id: 'contact-support', label: 'Contact Support' },
@@ -214,13 +215,19 @@ export default function ProfileTab({
       return;
     }
 
-    const confirmDel = window.confirm(`Are you sure you want to delete "${pageTitle}" document? This cannot be undone!`);
-    if (!confirmDel) return;
+    setDeleteConfirmInfo({
+      isOpen: true,
+      type: 'page',
+      id: selectedAdminPageId,
+      title: pageTitle
+    });
+  };
 
+  const executeDeletePage = async (pageId: string) => {
     setIsDeletingPage(true);
     try {
       if (isRealFirebase && db) {
-        await deleteDoc(doc(db, 'pages', selectedAdminPageId));
+        await deleteDoc(doc(db, 'pages', pageId));
         setAdminNotification(`Page "${pageTitle}" deleted successfully!`);
         setSelectedAdminPageId(null);
         setPageTitle('');
@@ -414,6 +421,8 @@ export default function ProfileTab({
   const [dbUserProfile, setDbUserProfile] = useState<any>(null);
   const [dbLikedCount, setDbLikedCount] = useState(0);
   const [dbSavedCount, setDbSavedCount] = useState(0);
+  const [dbLikedPins, setDbLikedPins] = useState<Pin[]>([]);
+  const [dbSavedPins, setDbSavedPins] = useState<Pin[]>([]);
 
   useEffect(() => {
     if (isRealFirebase && db && currentUser) {
@@ -428,20 +437,60 @@ export default function ProfileTab({
         console.error("Firestore Error reading user profile:", error);
       });
 
-      // 2. Liked Posts Count
+      // 2. Liked Posts & Properties (Thumbnail, image URLs, authors, title)
       const qLikes = query(collection(db, 'likes'), where('uid', '==', currentUser.uid));
       const unsubscribeLikes = onSnapshot(qLikes, (snapshot) => {
         setDbLikedCount(snapshot.size);
+        const pinsList = snapshot.docs.map(docSnap => {
+          const data = docSnap.data();
+          return {
+            id: data.postId || docSnap.id,
+            title: data.title || 'Liked Photo',
+            description: data.description || '',
+            imageUrl: data.imageUrl || '',
+            thumbnailUrl: data.thumbnailUrl || data.imageUrl || '',
+            category: data.category || 'All',
+            tags: data.tags || [],
+            likesCount: data.likesCount || 0,
+            comments: data.comments || [],
+            author: data.author || {
+              name: 'Sumora Creator',
+              avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop'
+            },
+            aspectRatio: data.aspectRatio || 'aspect-[3/4]'
+          } as Pin;
+        });
+        setDbLikedPins(pinsList);
       }, (error) => {
-        console.error("Firestore Error reading liked count:", error);
+        console.error("Firestore Error reading liked list:", error);
       });
 
-      // 3. Saved Posts Count
+      // 3. Saved Posts & Properties (Thumbnail, image URLs, authors, title)
       const qSaves = query(collection(db, 'saved_posts'), where('uid', '==', currentUser.uid));
       const unsubscribeSaves = onSnapshot(qSaves, (snapshot) => {
         setDbSavedCount(snapshot.size);
+        const pinsList = snapshot.docs.map(docSnap => {
+          const data = docSnap.data();
+          return {
+            id: data.postId || docSnap.id,
+            title: data.title || 'Saved Photo',
+            description: data.description || '',
+            imageUrl: data.imageUrl || '',
+            thumbnailUrl: data.thumbnailUrl || data.imageUrl || '',
+            category: data.category || 'All',
+            tags: data.tags || [],
+            likesCount: data.likesCount || 0,
+            comments: data.comments || [],
+            author: data.author || {
+              name: 'Sumora Creator',
+              avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop'
+            },
+            aspectRatio: data.aspectRatio || 'aspect-[3/4]'
+          } as Pin;
+        });
+        setDbSavedPins(pinsList);
       }, (error) => {
-        console.error("Firestore Error reading saved count:", error);
+        console.error("Firestore Error reading saved list:", error);
       });
 
       return () => {
@@ -453,6 +502,8 @@ export default function ProfileTab({
       setDbUserProfile(null);
       setDbLikedCount(0);
       setDbSavedCount(0);
+      setDbLikedPins([]);
+      setDbSavedPins([]);
     }
   }, [currentUser, savedPinIds, userLikes]);
 
@@ -465,18 +516,59 @@ export default function ProfileTab({
     }
 
     if (isRealFirebase && db) {
-      // 1. Fetch user's own uploads
-      const qMyUploads = query(collection(db, 'upload_queue'), where('uid', '==', currentUser.uid));
-      const unsubscribeMyUploads = onSnapshot(qMyUploads, (snapshot) => {
-        const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        items.sort((a: any, b: any) => {
-          const tA = a.createdAt?.seconds || 0;
-          const tB = b.createdAt?.seconds || 0;
+      // 1. Fetch user's own uploads (pending & approved)
+      let pendingList: any[] = [];
+      let approvedList: any[] = [];
+
+      const combineAndSet = () => {
+        const combined = [...pendingList, ...approvedList];
+        // Sort combined list by createdAt descending
+        combined.sort((a: any, b: any) => {
+          const tA = a.createdAt?.seconds || (a.createdAt && a.createdAt.getTime ? a.createdAt.getTime() / 1000 : 0) || (a.createdAt && typeof a.createdAt === 'string' ? new Date(a.createdAt).getTime() / 1000 : 0) || 0;
+          const tB = b.createdAt?.seconds || (b.createdAt && b.createdAt.getTime ? b.createdAt.getTime() / 1000 : 0) || (b.createdAt && typeof b.createdAt === 'string' ? new Date(b.createdAt).getTime() / 1000 : 0) || 0;
           return tB - tA;
         });
-        setMyUploads(items);
+        setMyUploads(combined);
+      };
+
+      const qMyUploads = query(collection(db, 'upload_queue'), where('uid', '==', currentUser.uid));
+      const unsubscribeMyUploads = onSnapshot(qMyUploads, (snapshot) => {
+        pendingList = snapshot.docs.map(d => ({ 
+          id: d.id, 
+          ...d.data(), 
+          moderationStatus: d.data().moderationStatus || 'pending'
+        }));
+        combineAndSet();
       }, (error) => {
         console.warn("Firestore error listening to user upload queue:", error);
+      });
+
+      const qMyApprovedPosts = query(collection(db, 'posts'), where('author.uid', '==', currentUser.uid));
+      const unsubscribeMyApprovedPosts = onSnapshot(qMyApprovedPosts, (snapshot) => {
+        approvedList = snapshot.docs.map(d => {
+          const data = d.data();
+          return {
+            id: d.id,
+            title: data.title || 'Approved Post',
+            description: data.caption || data.description || '',
+            imageUrl: data.imageUrl || '',
+            thumbnailUrl: data.thumbnailUrl || data.imageUrl || '',
+            category: data.category || 'All',
+            tags: data.tags || [],
+            likesCount: data.likesCount || 0,
+            comments: data.comments || [],
+            author: data.author || {
+              name: currentUser.displayName || 'Sumora Creator',
+              avatar: currentUser.photoURL || '',
+              uid: currentUser.uid
+            },
+            moderationStatus: 'approved', // Force approved status badge
+            createdAt: data.createdAt || null
+          };
+        });
+        combineAndSet();
+      }, (error) => {
+        console.warn("Firestore error listening to approved posts:", error);
       });
 
       // 2. If administrator, also listen to all pending uploads
@@ -498,6 +590,7 @@ export default function ProfileTab({
 
       return () => {
         unsubscribeMyUploads();
+        unsubscribeMyApprovedPosts();
         unsubscribeAdminQueue();
       };
     } else {
@@ -523,27 +616,28 @@ export default function ProfileTab({
   }, [currentUser]);
 
   const handleDeleteUpload = async (uploadId: string) => {
-    if (isRealFirebase && db) {
-      try {
-        await deleteDoc(doc(db, 'upload_queue', uploadId));
-        setMyUploads((prev) => prev.filter(u => u.id !== uploadId));
-        if (currentUser?.isAdmin) {
-          setAdminQueue((prev) => prev.filter(u => u.id !== uploadId));
-        }
-      } catch (err) {
-        console.error("Failed to delete upload queue item:", err);
-      }
-    } else {
-      try {
-        const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
-        const updated = localItems.filter((item: any) => item.id !== uploadId);
-        localStorage.setItem('sumora_mock_upload_queue', JSON.stringify(updated));
-        setMyUploads(updated);
-        if (currentUser?.isAdmin) {
-          setAdminQueue(updated.filter((item: any) => item.moderationStatus === 'pending'));
-        }
-      } catch (e) {
-        console.error(e);
+    const item = myUploads.find(u => u.id === uploadId);
+    const isApprovedPost = item && (item.moderationStatus === 'approved' || item.moderationStatus === 'safe');
+
+    setDeleteConfirmInfo({
+      isOpen: true,
+      type: 'upload',
+      id: uploadId,
+      title: isApprovedPost ? "Delete approved photo permanently?" : "Delete pending upload permanently?",
+      isApproved: isApprovedPost
+    });
+  };
+
+  const executeDeleteUpload = async (uploadId: string, isApprovedPost: boolean) => {
+    if (onDeletePin) {
+      onDeletePin(uploadId, !isApprovedPost);
+    }
+
+    // For offline/mock mode, also update local state instantly
+    if (!isRealFirebase) {
+      setMyUploads((prev) => prev.filter(u => u.id !== uploadId));
+      if (currentUser?.isAdmin) {
+        setAdminQueue((prev) => prev.filter(u => u.id !== uploadId));
       }
     }
   };
@@ -892,9 +986,36 @@ export default function ProfileTab({
     }, 5000);
   };
 
-  // Saved pins selection from entire grid
-  const savedPins = allPins.filter(pin => savedPinIds.includes(pin.id));
-  const likedPins = allPins.filter(pin => userLikes && !!userLikes[pin.id]);
+  // Merge local state pins with Firestore synced pins for absolute durability
+  const savedPins = (() => {
+    const pinsMap = new Map<string, Pin>();
+    // Start with dbSavedPins
+    dbSavedPins.forEach(pin => {
+      pinsMap.set(pin.id, pin);
+    });
+    // Supplement/update with any live detailed pins from allPins
+    allPins.forEach(pin => {
+      if (savedPinIds.includes(pin.id)) {
+        pinsMap.set(pin.id, pin);
+      }
+    });
+    return Array.from(pinsMap.values());
+  })();
+
+  const likedPins = (() => {
+    const pinsMap = new Map<string, Pin>();
+    // Start with dbLikedPins
+    dbLikedPins.forEach(pin => {
+      pinsMap.set(pin.id, pin);
+    });
+    // Supplement/update with any live detailed pins from allPins
+    allPins.forEach(pin => {
+      if (userLikes && !!userLikes[pin.id]) {
+        pinsMap.set(pin.id, pin);
+      }
+    });
+    return Array.from(pinsMap.values());
+  })();
 
   // Determine current feed items based on subtab
   const feedItems = activeSubTab === 'saved' ? savedPins : likedPins;
@@ -2254,10 +2375,30 @@ export default function ProfileTab({
               ) : (
                 <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4 w-full text-left">
                   {myUploads.map((up) => {
-                    const fileSize = getSimulatedFileSize(up.id);
                     return (
                       <div
                         key={up.id}
+                        onClick={() => {
+                          const pinToSelect: Pin = {
+                            id: up.id,
+                            title: up.title || 'Untitled Post',
+                            description: up.caption || up.description || '',
+                            imageUrl: up.imageUrl || '',
+                            thumbnailUrl: up.thumbnailUrl || up.imageUrl || '',
+                            category: up.category || 'All',
+                            tags: up.tags || [],
+                            likesCount: up.likesCount || 0,
+                            comments: up.comments || [],
+                            author: up.author || {
+                              name: up.authorName || 'Sumora Creator',
+                              avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+                              uid: up.uid || currentUser?.uid || ''
+                            },
+                            aspectRatio: up.aspectRatio || 'aspect-[3/4]',
+                            isUploadQueueItem: up.moderationStatus !== 'approved' && up.moderationStatus !== 'safe'
+                          };
+                          onSelectPin(pinToSelect);
+                        }}
                         className="group relative aspect-square rounded-2xl sm:rounded-[1.25rem] md:rounded-[1.5rem] overflow-hidden bg-zinc-900 border border-zinc-850/50 shadow-md hover:shadow-xl transition-all duration-350 cursor-pointer"
                       >
                         <img
@@ -2267,18 +2408,11 @@ export default function ProfileTab({
                           className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                         />
 
-                        {/* Translucent File Size Overlay at top-right (Matches User's Android Gallery Screenshot) */}
-                        <div className="absolute top-2 right-2.5 sm:top-3 sm:right-3.5 z-10">
-                          <span className="text-white/65 group-hover:text-white/90 text-[10px] sm:text-xs md:text-sm font-bold tracking-tight select-none transition-colors drop-shadow-md">
-                            {fileSize}
-                          </span>
-                        </div>
-
                         {/* Status Badge overlay on top-left */}
                         <div className="absolute top-2 left-2 z-10">
                           <span className={`px-2 py-0.5 rounded-md text-[8px] sm:text-[9px] font-mono uppercase tracking-wider font-black select-none ${
                             up.moderationStatus === 'pending' ? 'bg-amber-500/80 text-black font-black' :
-                            up.moderationStatus === 'approved' ? 'bg-emerald-500/80 text-white font-bold' :
+                            up.moderationStatus === 'approved' || up.moderationStatus === 'safe' ? 'bg-emerald-500/80 text-white font-bold' :
                             'bg-rose-500/80 text-white font-bold'
                           }`}>
                             {up.moderationStatus || 'pending'}
@@ -2336,7 +2470,6 @@ export default function ProfileTab({
             ) : (
               <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4 w-full text-left">
                 {feedItems.map((pin) => {
-                  const fileSize = getSimulatedFileSize(pin.id);
                   return (
                     <div
                       key={pin.id}
@@ -2349,13 +2482,6 @@ export default function ProfileTab({
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover transition-transform duration-550 ease-out group-hover:scale-105"
                       />
-
-                      {/* Translucent File Size Overlay at top-right (Matches User's Android Gallery Screenshot) */}
-                      <div className="absolute top-2 right-2.5 sm:top-3 sm:right-3.5 z-10">
-                        <span className="text-white/65 group-hover:text-white/90 text-[10px] sm:text-xs md:text-sm font-bold tracking-tight select-none transition-colors drop-shadow-md">
-                          {fileSize}
-                        </span>
-                      </div>
 
                       {/* Micro Overlays on Hover */}
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all duration-200 flex flex-col justify-between p-2 sm:p-3">
@@ -2408,6 +2534,68 @@ export default function ProfileTab({
                 Welcome back to Sumora!
               </p>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* BEAUTIFUL CUSTOM DELETE CONFIRMATION DIALOG OVERLAY */}
+      <AnimatePresence>
+        {deleteConfirmInfo?.isOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md"
+            onClick={() => setDeleteConfirmInfo(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: 20 }}
+              transition={{ type: "spring", damping: 25, stiffness: 350 }}
+              className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 max-w-sm w-11/12 shadow-[0_20px_50px_rgba(0,0,0,0.6)] text-center space-y-6 relative"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-12 h-12 bg-rose-500/10 border border-rose-500/20 rounded-2xl flex items-center justify-center text-rose-500 mx-auto shadow-inner">
+                <Trash2 className="w-5.5 h-5.5 stroke-[2]" />
+              </div>
+              
+              <div className="space-y-2">
+                <h3 className="text-base font-black text-white tracking-tight">
+                  {deleteConfirmInfo.type === 'page' ? 'Delete Document?' : 'Delete Photo Permanently?'}
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed px-1">
+                  {deleteConfirmInfo.type === 'page' 
+                    ? `Are you sure you want to delete "${deleteConfirmInfo.title}" document? This cannot be undone!`
+                    : 'Are you sure you want to delete this photo upload? This action is irreversible.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmInfo(null)}
+                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-750 text-zinc-300 hover:text-white rounded-xl text-xs font-bold transition-all active:scale-[0.98] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const info = deleteConfirmInfo;
+                    setDeleteConfirmInfo(null);
+                    if (info.type === 'page') {
+                      executeDeletePage(info.id);
+                    } else {
+                      executeDeleteUpload(info.id, !!info.isApproved);
+                    }
+                  }}
+                  className="px-4 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold transition-all active:scale-[0.98] cursor-pointer shadow-lg shadow-red-950/20"
+                >
+                  Delete
+                </button>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

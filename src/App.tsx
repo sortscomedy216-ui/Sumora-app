@@ -1,7 +1,7 @@
 import logoImg from './assets/logo.svg';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check, Download } from 'lucide-react';
+import { Home, Search as SearchIcon, User as UserIcon, Plus, Bell, MessageSquare, ArrowLeft, X, Sparkles, Filter, Code, LogOut, Settings, RefreshCw, WifiOff, Check, Download, Loader2, AlertTriangle } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
@@ -231,6 +231,11 @@ export default function App() {
     imageUrl?: string;
     postId?: string;
   } | null>(null);
+
+  const [deleteStatus, setDeleteStatus] = useState<{
+    state: 'idle' | 'deleting' | 'success' | 'error';
+    message?: string;
+  }>({ state: 'idle' });
 
   // Session-uploaded pins state (kept in sessionStorage to clear when user closes the app)
   const [sessionUploadedPins, setSessionUploadedPins] = useState<Pin[]>(() => {
@@ -2172,7 +2177,9 @@ export default function App() {
           throw new Error("Failed to parse submit response JSON.");
         }
 
-        if (submitResult.id) {
+        if (submitResult.docId) {
+          savedId = submitResult.docId;
+        } else if (submitResult.id) {
           savedId = submitResult.id;
         }
       } else {
@@ -2340,55 +2347,106 @@ export default function App() {
     localStorage.removeItem('sumora_custom_created_pins');
   };
 
-  const handleDeletePin = async (pinId: string) => {
+  const handleDeletePin = async (pinId: string, isQueueItem?: boolean) => {
+    // Show deleting loader
+    setDeleteStatus({ state: 'deleting' });
+
+    // Check if this is an upload queue item
+    const isUploadQueue = isQueueItem ||
+                          pins.find(p => p.id === pinId)?.isUploadQueueItem || 
+                          (selectedPin?.id === pinId && (selectedPin?.isUploadQueueItem || selectedPin?.moderationStatus === 'pending' || selectedPin?.moderationStatus === 'rejected'));
+
     // Save current states for a potential rollback
     const originalPins = [...pins];
     const originalDeletedPinIds = [...deletedPinIds];
 
-    // 1. Filter out of active local list
-    const updated = pins.filter(p => p.id !== pinId);
-    setPins(updated);
-
-    // 2. Track in deleted list persistently so it never returns (critical for preloaded INITIAL_PINS)
-    setDeletedPinIds(prev => {
-      const next = [...new Set([...prev, pinId])];
-      localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(next));
-      return next;
-    });
-
-    const customCreated = updated.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
-    localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
-
-    if (isRealFirebase && db) {
-      try {
-        // Delete from 'posts' collection
-        const docRef = doc(db, 'posts', pinId);
-        await deleteDoc(docRef);
-        console.log(`Successfully deleted post ${pinId} from Firestore 'posts' collection`);
-        
-        // Let's also record this pin ID in a general 'deleted_pins' collection so other clients / admin syncs can filter it out
-        try {
-          const deleteRecordRef = doc(db, 'deleted_pins', pinId);
-          await setDoc(deleteRecordRef, {
-            deletedAt: serverTimestamp(),
-            deletedBy: currentUser?.uid || 'unknown'
-          });
-          console.log(`Recorded deletion receipt for pin ${pinId} on Firestore`);
-        } catch (recErr) {
-          console.warn("Failed to write Firestore delete receipt (non-fatal):", recErr);
+    try {
+      if (isUploadQueue) {
+        if (isRealFirebase && db) {
+          await deleteDoc(doc(db, 'upload_queue', pinId));
+          console.log(`Successfully deleted pending upload ${pinId} from upload_queue`);
+        } else {
+          const localItems = JSON.parse(localStorage.getItem('sumora_mock_upload_queue') || '[]');
+          const updatedQueue = localItems.filter((item: any) => item.id !== pinId);
+          localStorage.setItem('sumora_mock_upload_queue', JSON.stringify(updatedQueue));
         }
-      } catch (err: any) {
-        console.error("Firestore delete failed. Reverting local changes. Error:", err);
-        
-        // Rollback local states
-        setPins(originalPins);
-        setDeletedPinIds(originalDeletedPinIds);
-        localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(originalDeletedPinIds));
-        const originalCustomCreated = originalPins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
-        localStorage.setItem('sumora_custom_created_pins', JSON.stringify(originalCustomCreated));
-        
-        alert(`Failed to delete pin: ${err?.message || "Permission denied or database error."}`);
+      } else {
+        if (isRealFirebase && db) {
+          if (currentUser?.isAdmin) {
+            // Delete from 'posts' collection directly as admin
+            const docRef = doc(db, 'posts', pinId);
+            await deleteDoc(docRef);
+            console.log(`Successfully deleted post ${pinId} from Firestore 'posts' collection as Admin`);
+            
+            // Let's also record this pin ID in a general 'deleted_pins' collection so other clients / admin syncs can filter it out
+            try {
+              const deleteRecordRef = doc(db, 'deleted_pins', pinId);
+              await setDoc(deleteRecordRef, {
+                deletedAt: serverTimestamp(),
+                deletedBy: currentUser?.uid || 'unknown'
+              });
+              console.log(`Recorded deletion receipt for pin ${pinId} on Firestore`);
+            } catch (recErr) {
+              console.warn("Failed to write Firestore delete receipt (non-fatal):", recErr);
+            }
+          } else {
+            // Regular user deleting their own post
+            const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+            const response = await fetch(getApiUrl('/api/user/delete-own-post'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${idToken}`
+              },
+              body: JSON.stringify({ postId: pinId })
+            });
+            if (!response.ok) {
+              const errData = await response.json().catch(() => ({}));
+              throw new Error(errData.error || 'Failed to delete your post.');
+            }
+            console.log(`Successfully deleted own post ${pinId} via secure API`);
+          }
+        }
       }
+
+      // Filter out of active local list (for both queue items and posts)
+      const updated = pins.filter(p => p.id !== pinId);
+      setPins(updated);
+
+      // Track in deleted list persistently so it never returns (critical for preloaded INITIAL_PINS)
+      setDeletedPinIds(prev => {
+        const next = [...new Set([...prev, pinId])];
+        localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(next));
+        return next;
+      });
+
+      const customCreated = updated.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
+      localStorage.setItem('sumora_custom_created_pins', JSON.stringify(customCreated));
+
+      // 1. Success feedback
+      setDeleteStatus({ state: 'success' });
+
+      // 2. Automatically close pin detail modal if it was open
+      if (selectedPin?.id === pinId) {
+        handleClosePinDetail();
+      }
+
+      // 3. Automatically dismiss popup after 1 second
+      setTimeout(() => {
+        setDeleteStatus({ state: 'idle' });
+      }, 1000);
+
+    } catch (err: any) {
+      console.error("Firestore delete failed. Reverting local changes. Error:", err);
+      
+      // Rollback local states
+      setPins(originalPins);
+      setDeletedPinIds(originalDeletedPinIds);
+      localStorage.setItem('sumora_deleted_pin_ids', JSON.stringify(originalDeletedPinIds));
+      const originalCustomCreated = originalPins.filter(p => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-pin-'));
+      localStorage.setItem('sumora_custom_created_pins', JSON.stringify(originalCustomCreated));
+      
+      setDeleteStatus({ state: 'error', message: err?.message || "Permission denied or database error." });
     }
   };
 
@@ -3447,6 +3505,79 @@ export default function App() {
                 Download App
               </a>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* DELETE STATUS MODAL OVERLAY */}
+      <AnimatePresence>
+        {deleteStatus.state !== 'idle' && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-[9999]"
+          >
+            <motion.div
+              initial={{ scale: 0.9, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.9, y: 20 }}
+              transition={{ type: "spring", damping: 25, stiffness: 350 }}
+              className="bg-zinc-900 border border-zinc-800 rounded-3xl p-8 max-w-sm w-11/12 shadow-[0_20px_50px_rgba(0,0,0,0.5)] text-center flex flex-col items-center justify-center gap-4"
+            >
+              {deleteStatus.state === 'deleting' && (
+                <>
+                  <div className="w-16 h-16 bg-zinc-800/80 rounded-2xl flex items-center justify-center animate-pulse">
+                    <Loader2 className="w-8 h-8 text-purple-500 animate-spin" />
+                  </div>
+                  <h3 className="text-lg font-bold text-white tracking-tight mt-2">
+                    Deleting...
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Puri app aur database se photo delete ho rahi hai
+                  </p>
+                </>
+              )}
+
+              {deleteStatus.state === 'success' && (
+                <>
+                  <motion.div
+                    initial={{ scale: 0.5 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', damping: 15 }}
+                    className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center justify-center text-emerald-500"
+                  >
+                    <Check className="w-8 h-8 stroke-[3]" />
+                  </motion.div>
+                  <h3 className="text-lg font-bold text-emerald-400 tracking-tight mt-2">
+                    Deleted
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Photo kamyabi se delete ho chuki hai
+                  </p>
+                </>
+              )}
+
+              {deleteStatus.state === 'error' && (
+                <>
+                  <div className="w-16 h-16 bg-rose-500/10 border border-rose-500/20 rounded-2xl flex items-center justify-center text-rose-500">
+                    <AlertTriangle className="w-8 h-8 stroke-[2.5]" />
+                  </div>
+                  <h3 className="text-lg font-bold text-rose-400 tracking-tight mt-2">
+                    Delete Failed
+                  </h3>
+                  <p className="text-xs text-zinc-400 max-h-24 overflow-y-auto">
+                    {deleteStatus.message || "Unknown error occurred"}
+                  </p>
+                  <button
+                    onClick={() => setDeleteStatus({ state: 'idle' })}
+                    className="mt-2 px-5 py-2 bg-zinc-800 hover:bg-zinc-700 active:scale-[0.98] rounded-xl text-zinc-300 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </>
+              )}
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

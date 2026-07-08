@@ -1718,6 +1718,55 @@ async function startServer() {
     }
   });
 
+  app.post("/api/user/delete-own-post", async (req: any, res: any) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized: No token provided." });
+      }
+      const idToken = authHeader.split("Bearer ")[1]?.trim();
+      if (!idToken) {
+        return res.status(401).json({ error: "Invalid token format." });
+      }
+      const adminAuth = getAuth(firebaseAdminApp!);
+      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const uid = decodedToken.uid;
+      const userEmail = decodedToken.email || "";
+
+      const { postId } = req.body;
+      if (!postId) {
+        return res.status(400).json({ error: "Missing postId parameter." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp!);
+      const postRef = adminDb.collection("posts").doc(postId);
+      const postSnap = await postRef.get();
+
+      if (!postSnap.exists) {
+        return res.status(404).json({ error: "Post not found in curation database." });
+      }
+
+      const postData = postSnap.data()!;
+      const authorUid = postData.author?.uid || '';
+      const authorEmail = postData.author?.email || '';
+
+      if (authorUid === uid || (authorEmail && authorEmail === userEmail)) {
+        await postRef.delete();
+        await adminDb.collection("deleted_pins").doc(postId).set({
+          deletedAt: FieldValue.serverTimestamp(),
+          deletedBy: uid,
+          reason: "user_deleted"
+        });
+        return res.json({ success: true, message: "Post successfully deleted." });
+      } else {
+        return res.status(403).json({ error: "Forbidden: You are not authorized to delete this photo." });
+      }
+    } catch (e: any) {
+      console.error("[Delete Own Post API Error]:", e);
+      return res.status(500).json({ error: e.message || "Internal server error" });
+    }
+  });
+
   app.post("/api/admin/create-pin", verifyAdmin, async (req: any, res: any) => {
     try {
       const { newPin } = req.body;
