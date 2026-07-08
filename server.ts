@@ -2136,17 +2136,9 @@ async function startServer() {
     }
   });
 
-  // DEDICATED APK DOWNLOAD ROUTE: Serves real Android installation binaries securely with strict MIME headers
+  // DEDICATED APK DOWNLOAD ROUTE: Redirects securely to official GitHub Release binaries
   app.get("/sumora.apk", (req, res) => {
-    const apkPath = path.join(process.cwd(), "public", "sumora.apk");
-    res.setHeader("Content-Type", "application/vnd.android.package-archive");
-    res.setHeader("Content-Disposition", 'attachment; filename="sumora.apk"');
-    res.sendFile(apkPath, (err) => {
-      if (err) {
-        console.error("[APK Download] Failed to send apk file:", err);
-        res.status(404).send("Sumora App is currently compiling or update in progress. Please try again in a few moments!");
-      }
-    });
+    res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk");
   });
 
   // FRONTEND ROUTER INTERCEPT: Serve assets or Vite development server middleware
