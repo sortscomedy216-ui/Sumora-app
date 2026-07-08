@@ -7,7 +7,9 @@ android {
         applicationId "in.vedoworld.sumora"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
+        // Calculate dynamic versionCode based on GITHUB_RUN_NUMBER or ANDROID_VERSION_CODE to ensure it always increases
+        def runNumber = System.getenv("GITHUB_RUN_NUMBER") ? System.getenv("GITHUB_RUN_NUMBER").toInteger() : 0
+        versionCode System.getenv("ANDROID_VERSION_CODE") ? System.getenv("ANDROID_VERSION_CODE").toInteger() : (10 + runNumber)
         versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -19,27 +21,14 @@ android {
     signingConfigs {
         release {
             storeFile file("sumora-release.jks")
-            storePassword System.getenv("SUMORA_KEYSTORE_PASSWORD") ?: ""
-            keyAlias System.getenv("SUMORA_KEY_ALIAS") ?: ""
-            keyPassword System.getenv("SUMORA_KEY_PASSWORD") ?: ""
+            storePassword System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("SUMORA_KEYSTORE_PASSWORD") ?: ""
+            keyAlias System.getenv("KEY_ALIAS") ?: System.getenv("SUMORA_KEY_ALIAS") ?: ""
+            keyPassword System.getenv("KEY_PASSWORD") ?: System.getenv("SUMORA_KEY_PASSWORD") ?: ""
         }
     }
     buildTypes {
         release {
-            def keystoreFile = file("sumora-release.jks")
-            def storePassword = System.getenv("SUMORA_KEYSTORE_PASSWORD")
-            def keyAlias = System.getenv("SUMORA_KEY_ALIAS")
-            def keyPassword = System.getenv("SUMORA_KEY_PASSWORD")
-            
-            if (keystoreFile.exists() && 
-                storePassword != null && !storePassword.trim().isEmpty() && 
-                keyAlias != null && !keyAlias.trim().isEmpty() && 
-                keyPassword != null && !keyPassword.trim().isEmpty()) {
-                signingConfig signingConfigs.release
-            } else {
-                println "WARNING: Keystore file or signing environment variables (SUMORA_KEYSTORE_PASSWORD, SUMORA_KEY_ALIAS, SUMORA_KEY_PASSWORD) are missing, empty, or incomplete. Release build will fall back to using DEBUG signing configuration so it remains installable for testing."
-                signingConfig signingConfigs.debug
-            }
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

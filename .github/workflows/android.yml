@@ -124,20 +124,42 @@ jobs:
 
       - name: Decode Keystore File
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SUMORA_KEYSTORE_BASE64: ${{ secrets.SUMORA_KEYSTORE }}
         run: |
-          if [ ! -z "$SUMORA_KEYSTORE_BASE64" ]; then
-            echo "Decoding SUMORA_KEYSTORE secret into android/app/sumora-release.jks..."
-            printf "%s" "$SUMORA_KEYSTORE_BASE64" | base64 --decode > android/app/sumora-release.jks
+          # Robust check for either secret
+          FINAL_B64=""
+          if [ ! -z "$KEYSTORE_BASE64" ]; then
+            FINAL_B64="$KEYSTORE_BASE64"
+            echo "Using KEYSTORE_BASE64 secret."
+          elif [ ! -z "$SUMORA_KEYSTORE_BASE64" ]; then
+            FINAL_B64="$SUMORA_KEYSTORE_BASE64"
+            echo "Using SUMORA_KEYSTORE secret (fallback)."
+          fi
+          
+          if [ ! -z "$FINAL_B64" ]; then
+            echo "Decoding release keystore into android/app/sumora-release.jks..."
+            printf "%s" "$FINAL_B64" | base64 --decode > android/app/sumora-release.jks
+            if [ -f "android/app/sumora-release.jks" ]; then
+              echo "Keystore successfully decoded and placed at android/app/sumora-release.jks"
+              ls -l android/app/sumora-release.jks
+            else
+              echo "ERROR: Failed to write keystore file to android/app/sumora-release.jks"
+              exit 1
+            fi
           else
-            echo "WARNING: SUMORA_KEYSTORE secret is not defined or is empty! Release build will fall back to signing with the debug key."
+            echo "ERROR: Neither KEYSTORE_BASE64 nor SUMORA_KEYSTORE secret is defined! Release signing is required."
+            exit 1
           fi
 
       - name: Assemble Debug and Release APK / AAB using Gradle
         env:
-          SUMORA_KEYSTORE_PASSWORD: ${{ secrets.SUMORA_KEYSTORE_PASSWORD }}
-          SUMORA_KEY_ALIAS: ${{ secrets.SUMORA_KEY_ALIAS }}
-          SUMORA_KEY_PASSWORD: ${{ secrets.SUMORA_KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
+          SUMORA_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
+          SUMORA_KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
+          SUMORA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
