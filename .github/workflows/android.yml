@@ -10,6 +10,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Code
@@ -203,6 +205,28 @@ jobs:
           else
             echo "Release AAB not found! Checking alternative names..."
             find android/app/build/outputs/bundle/release/ -name "*.aab" -exec cp {} build-output/Sumora-v1.1.0-release.aab \;
+          fi
+
+      - name: Auto-update public/sumora.apk on Website
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          
+          if [ -f "build-output/Sumora-v1.1.0-release.apk" ]; then
+            echo "Copying the freshly signed release APK to public/sumora.apk..."
+            cp build-output/Sumora-v1.1.0-release.apk public/sumora.apk
+            
+            git add public/sumora.apk
+            if git diff --staged --quiet; then
+              echo "No changes in the compiled release APK. Skipping commit."
+            else
+              git commit -m "chore: auto-update website APK with latest signed release [skip ci]"
+              git push origin HEAD:${{ github.ref }}
+              echo "Successfully pushed updated release APK to website repository!"
+            fi
+          else
+            echo "Warning: Signed release APK not found, skipping website auto-update."
           fi
 
       - name: Upload Debug APK Artifact
