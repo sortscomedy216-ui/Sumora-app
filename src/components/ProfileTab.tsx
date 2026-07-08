@@ -2477,7 +2477,7 @@ export default function ProfileTab({
                       className="group cursor-pointer relative aspect-square rounded-2xl sm:rounded-[1.25rem] md:rounded-[1.5rem] overflow-hidden bg-zinc-900 border border-zinc-850/50 shadow-md hover:shadow-xl transition-all duration-350"
                     >
                       <img
-                        src={pin.thumbnailUrl || pin.imageUrl}
+                        src={pin.thumbnailUrl || pin.imageUrl || undefined}
                         alt={pin.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover transition-transform duration-550 ease-out group-hover:scale-105"

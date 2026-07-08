@@ -543,7 +543,7 @@ export default function PinDetailModal({
           {/* Uncropped main photo with high fps hardware accelerated pinch-zoom and bounds control */}
           <img
             ref={imgRef}
-            src={originalLoaded ? pin.imageUrl : (pin.thumbnailUrl || pin.imageUrl)}
+            src={originalLoaded ? (pin.imageUrl || undefined) : (pin.thumbnailUrl || pin.imageUrl || undefined)}
             alt={pin.title}
             referrerPolicy="no-referrer"
             className="w-full h-auto block select-none will-change-transform"
@@ -561,7 +561,7 @@ export default function PinDetailModal({
           {/* Hidden preloader for original high-res image to load in background */}
           {!originalLoaded && (
             <img
-              src={pin.imageUrl}
+              src={pin.imageUrl || undefined}
               referrerPolicy="no-referrer"
               onLoad={() => setOriginalLoaded(true)}
               style={{ display: 'none' }}
@@ -829,7 +829,7 @@ export default function PinDetailModal({
 
               <div>
                 <img
-                  src={pin.thumbnailUrl || pin.imageUrl}
+                  src={pin.thumbnailUrl || pin.imageUrl || undefined}
                   alt={pin.title}
                   referrerPolicy="no-referrer"
                   className="w-20 h-20 object-cover rounded-2xl mx-auto border border-zinc-880 shadow-lg mb-2 pointer-events-none"
@@ -910,7 +910,7 @@ export default function PinDetailModal({
                 {/* Active Pin Card with blue check indicator */}
                 <div className="relative w-36 h-56 flex-shrink-0 rounded-2xl overflow-hidden border-2 border-white/10 shadow-lg select-none">
                   <img
-                    src={pin.thumbnailUrl || pin.imageUrl}
+                    src={pin.thumbnailUrl || pin.imageUrl || undefined}
                     alt={pin.title}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover pointer-events-none"
@@ -925,7 +925,7 @@ export default function PinDetailModal({
                 {relatedPins.slice(0, 3).map((rp) => (
                   <div key={rp.id} className="relative w-36 h-56 flex-shrink-0 rounded-2xl overflow-hidden border border-white/5 opacity-40 hover:opacity-80 transition-opacity select-none">
                     <img
-                      src={rp.thumbnailUrl || rp.imageUrl}
+                      src={rp.thumbnailUrl || rp.imageUrl || undefined}
                       alt={rp.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover pointer-events-none"

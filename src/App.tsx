@@ -3255,7 +3255,7 @@ export default function App() {
           >
             {inAppToast.imageUrl ? (
               <img
-                src={inAppToast.imageUrl}
+                src={inAppToast.imageUrl || undefined}
                 alt="Notification thumbnail"
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 object-cover rounded-xl border border-zinc-850 shrink-0"
