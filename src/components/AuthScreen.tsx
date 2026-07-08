@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Eye, EyeOff, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, ArrowLeft, CheckCircle2, Download, X } from 'lucide-react';
 import { collection, query, where, getDocs, limit } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { signInWithEmailAndPassword, signInWithCustomToken } from 'firebase/auth';
 import SumoraLogo from './SumoraLogo';
 import { getApiUrl } from '../utils/api';
+import { Capacitor } from '@capacitor/core';
 
 interface AuthScreenProps {
   onLoginSuccess: (data?: any) => void;
@@ -43,6 +44,23 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
   const [emailStatus, setEmailStatus] = useState<'idle' | 'checking' | 'registered' | 'available' | 'invalid'>('idle');
   const [showEmailRegisteredPopup, setShowEmailRegisteredPopup] = useState(false);
   const [showTopAlert, setShowTopAlert] = useState(false);
+
+  // Web-only App download banner states
+  const [showDownloadBanner, setShowDownloadBanner] = useState(false);
+
+  useEffect(() => {
+    const isMobileApk = typeof window !== 'undefined' && (
+      window.location.origin.includes('capacitor://') || 
+      (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
+    );
+    const isNativeApp = isMobileApk || Capacitor.isNativePlatform();
+    if (typeof window !== 'undefined' && !isNativeApp) {
+      const timer = setTimeout(() => {
+        setShowDownloadBanner(true);
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, []);
 
   // Debounced username check
   useEffect(() => {
@@ -812,6 +830,59 @@ export default function AuthScreen({ onLoginSuccess }: AuthScreenProps) {
           </motion.div>
         </div>
       )}
+
+      {/* WEB DOWNLOAD APP BANNER POP-UP */}
+      <AnimatePresence>
+        {showDownloadBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: 150 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 150 }}
+            transition={{ type: "spring", damping: 30, stiffness: 300 }}
+            className="absolute bottom-0 left-0 right-0 md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:max-w-md bg-white border-t md:border border-zinc-200/80 shadow-[0_-10px_40px_rgba(0,0,0,0.12)] md:rounded-3xl p-5 z-[50] select-none text-zinc-900"
+          >
+            {/* Close Button X (top right) */}
+            <button
+              onClick={() => {
+                setShowDownloadBanner(false);
+              }}
+              className="absolute top-4 right-4 p-2 hover:bg-zinc-100/80 rounded-full text-zinc-400 hover:text-zinc-700 transition-all cursor-pointer border border-transparent"
+              title="Dismiss"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Content Area */}
+            <div className="flex items-start gap-4 pr-8">
+              {/* App Icon (Squircle shape, premium style) */}
+              <div className="w-14 h-14 bg-purple-50 border border-purple-100 flex items-center justify-center rounded-2xl shrink-0 shadow-sm">
+                <SumoraLogo className="w-9 h-9 text-purple-600" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-extrabold text-zinc-900 tracking-tight">
+                  Sumora Android App
+                </h4>
+                <p className="text-xs text-zinc-500 font-semibold leading-relaxed">
+                  Better experience ke liye Sumora App download karein
+                </p>
+              </div>
+            </div>
+
+            {/* Download Button (placed below) */}
+            <div className="mt-5">
+              <a
+                href="https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-center gap-2 py-3.5 bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white text-sm font-bold rounded-2xl shadow-[0_4px_18px_rgba(124,58,237,0.3)] transition-all cursor-pointer text-center"
+              >
+                <Download className="w-4 h-4 stroke-[2.5]" />
+                Download App
+              </a>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
