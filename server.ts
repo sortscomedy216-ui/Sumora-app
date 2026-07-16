@@ -4,6 +4,7 @@ dotenv.config();
 import express from "express";
 import cors from "cors";
 import path from "path";
+import fs from "fs";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import cookieParser from "cookie-parser";
@@ -936,19 +937,19 @@ async function startServer() {
       if (identifier.includes("@")) {
         const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
         if (usersByEmail.empty) {
-          return res.status(404).json({ error: "No account found with this email" });
+          return res.status(404).json({ error: "यह ईमेल आईडी डेटाबेस में रजिस्टर्ड नहीं है। (This email address is not registered in our database.)" });
         }
         userDocSnap = usersByEmail.docs[0];
       } else {
         const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
         if (usersByUsername.empty) {
-           return res.status(404).json({ error: "No username found" });
+           return res.status(404).json({ error: "यह यूज़रनेम डेटाबेस में रजिस्टर्ड नहीं है। (This username is not registered in our database.)" });
         }
         userDocSnap = usersByUsername.docs[0];
       }
 
       if (!userDocSnap) {
-        return res.status(404).json({ error: "User not found." });
+        return res.status(404).json({ error: "यूज़र नहीं मिला। (User not found.)" });
       }
 
       const email = userDocSnap.data().email;
@@ -1340,12 +1341,35 @@ async function startServer() {
 
       await adminDb.collection("users").doc(uid).update({
         passwordHash: passwordHash,
-        updatedAt: FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp(),
+        lastLoginAt: FieldValue.serverTimestamp()
       });
+
+      // Fetch Admin/SuperAdmin roles for session initialization
+      const adminDocRef = adminDb.collection("admins").doc(uid);
+      const adminDocSnap = await adminDocRef.get();
+      let isAdmin = false;
+      let isSuperAdmin = false;
+      if (adminDocSnap.exists) {
+        const adminData = adminDocSnap.data();
+        if (adminData?.role === "admin" && adminData?.isActive === true) {
+           isAdmin = true;
+           isSuperAdmin = adminData?.isSuperAdmin === true;
+        }
+      }
+
+      // Generate verification custom login token
+      const customToken = await adminAuth.createCustomToken(uid);
 
       otpRateLimit.delete(email);
 
-      return res.json({ success: true, message: "Password has been successfully reset. Please log in with your new password." });
+      return res.json({ 
+        success: true, 
+        customToken, 
+        isAdmin, 
+        isSuperAdmin, 
+        message: "Password has been successfully reset. Logging you in..." 
+      });
     } catch (err: any) {
       console.error("[Reset Password Error]:", err);
       return res.status(500).json({ error: "Internal server error during password reset." });
@@ -2136,10 +2160,28 @@ async function startServer() {
     }
   });
 
-  // DEDICATED APK DOWNLOAD ROUTE: Redirects securely to official GitHub Release binaries
-  app.get("/sumora.apk", (req, res) => {
-    res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk");
-  });
+  // DEDICATED APK DOWNLOAD ROUTE: Redirects securely to official GitHub Release binaries or serves local file if exists
+  const handleApkDownload = (req: any, res: any) => {
+    const filename = "Sumora-v1.1.0-release.apk";
+    const localDistPath = path.join(process.cwd(), "dist", filename);
+    const localPublicPath = path.join(process.cwd(), "public", filename);
+
+    if (fs.existsSync(localDistPath)) {
+      res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      return res.sendFile(localDistPath);
+    } else if (fs.existsSync(localPublicPath)) {
+      res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      return res.sendFile(localPublicPath);
+    } else {
+      // Backup fallback redirect so the download ALWAYS succeeds and never downloads an HTML file!
+      return res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk");
+    }
+  };
+
+  app.get("/sumora.apk", handleApkDownload);
+  app.get("/Sumora-v1.1.0-release.apk", handleApkDownload);
 
   // FRONTEND ROUTER INTERCEPT: Serve assets or Vite development server middleware
   if (process.env.NODE_ENV !== "production") {

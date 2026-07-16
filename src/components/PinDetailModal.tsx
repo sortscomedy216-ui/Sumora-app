@@ -24,6 +24,26 @@ interface PinDetailModalProps {
   onShare?: (pinId: string) => void;
 }
 
+const getAvatarBg = (name: string) => {
+  const gradients = [
+    'from-purple-600 to-pink-500',
+    'from-emerald-600 to-teal-500',
+    'from-blue-600 to-indigo-500',
+    'from-amber-500 to-orange-600',
+    'from-rose-600 to-pink-600',
+    'from-cyan-500 to-blue-500',
+    'from-fuchsia-600 to-purple-600',
+    'from-violet-600 to-indigo-600'
+  ];
+  let hash = 0;
+  const cleanName = name || 'Sumora Creator';
+  for (let i = 0; i < cleanName.length; i++) {
+    hash = cleanName.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const index = Math.abs(hash) % gradients.length;
+  return gradients[index];
+};
+
 export default function PinDetailModal({
   pin,
   allPins,
@@ -625,12 +645,11 @@ export default function PinDetailModal({
               <p className="text-zinc-400 text-sm leading-relaxed mb-3 whitespace-pre-wrap">{pin.description}</p>
             )}
             <div className="flex items-center gap-2.5">
-              <img
-                src={pin.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop'}
-                alt={pin.author?.name || 'Sumora Creator'}
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-full object-cover border border-zinc-800"
-              />
+              <div 
+                className={`w-7 h-7 rounded-full bg-gradient-to-tr ${getAvatarBg(pin.author?.name || 'Sumora Creator')} flex items-center justify-center text-[11px] font-black text-white shadow-md border border-zinc-800/80 uppercase shrink-0 select-none`}
+              >
+                {(pin.author?.name || 'Sumora Creator').trim().charAt(0).toUpperCase()}
+              </div>
               <div className="min-w-0">
                 <p className="text-zinc-300 text-xs font-bold truncate">{pin.author?.name || 'Sumora Creator'}</p>
                 {pin.isUploadQueueItem && (

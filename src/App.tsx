@@ -3497,9 +3497,8 @@ export default function App() {
             {/* Download Button (placed below) */}
             <div className="mt-5">
               <a
-                href="https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="/Sumora-v1.1.0-release.apk"
+                download="Sumora-v1.1.0-release.apk"
                 className="w-full flex items-center justify-center gap-2 py-3.5 bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white text-sm font-bold rounded-2xl shadow-[0_4px_18px_rgba(124,58,237,0.3)] transition-all cursor-pointer text-center"
               >
                 <Download className="w-4 h-4 stroke-[2.5]" />
