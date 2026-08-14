@@ -1,4 +1,23 @@
 {
+  "headers": [
+    {
+      "source": "/(.*)\\.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Sumora-v1.1.0-release.apk\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
   "redirects": [
     {
       "source": "/auth/google",
@@ -8,12 +27,17 @@
   ],
   "rewrites": [
     {
+      "source": "/Sumora-v1.1.0-release.apk",
+      "destination": "/Sumora-v1.1.0-release.apk"
+    },
+    {
       "source": "/sumora.apk",
       "destination": "/sumora.apk"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!.*\\.(?:apk|png|jpg|jpeg|svg|ico|json|js|css|webp|txt)$).*)",
       "destination": "/index.html"
     }
   ]
 }
+
