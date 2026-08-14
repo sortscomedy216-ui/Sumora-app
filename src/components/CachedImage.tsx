@@ -79,16 +79,19 @@ export default function CachedImage({
 
     const fetchAndCache = async () => {
       try {
-        const cache = await caches.open('sumora-image-cache');
-        const cachedResponse = await cache.match(src);
+        if (typeof window !== 'undefined' && 'caches' in window) {
+          const cache = await caches.open('sumora-image-cache');
+          const cachedResponse = await cache.match(src);
 
-        if (cachedResponse) {
-          const blob = await cachedResponse.blob();
-          if (!active) return;
-          localUrl = URL.createObjectURL(blob);
-          setLoadedSrc(localUrl);
-          setIsLoaded(true);
-        } else {
+          if (cachedResponse) {
+            const blob = await cachedResponse.blob();
+            if (!active) return;
+            localUrl = URL.createObjectURL(blob);
+            setLoadedSrc(localUrl);
+            setIsLoaded(true);
+            return;
+          }
+
           // Attempt fetch with CORS mode
           const response = await fetch(src, { mode: 'cors' });
           if (!response.ok) throw new Error('Failed to fetch image');
@@ -101,7 +104,13 @@ export default function CachedImage({
           localUrl = URL.createObjectURL(blob);
           setLoadedSrc(localUrl);
           setIsLoaded(true);
+          return;
         }
+
+        // Direct fallback if caches API is unavailable (e.g. non-secure origins or restricted webviews)
+        if (!active) return;
+        setLoadedSrc(src);
+        setIsLoaded(true);
       } catch (err) {
         // Fallback directly to original URL on CORS block or network failure
         if (!active) return;
