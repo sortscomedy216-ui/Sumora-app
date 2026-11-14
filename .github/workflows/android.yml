@@ -55,7 +55,7 @@ jobs:
           VITE_APP_URL: ${{ secrets.VITE_APP_URL }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID }}
           VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL }}
-        run: npm run build
+        run: npm run build:web
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -98,7 +98,9 @@ jobs:
           fi
 
       - name: Sync Web Code into Capacitor Android Client
-        run: npx cap sync android
+        run: |
+          rm -rf dist/server.cjs dist/server.cjs.map dist/Sumora-*.apk dist/assets/aistudio
+          npx cap sync android
 
       - name: Clean and Generate Native Android Assets
         run: |

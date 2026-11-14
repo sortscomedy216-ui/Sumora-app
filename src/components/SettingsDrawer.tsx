@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, isRealFirebase } from '../firebase';
+import { auth, db, isRealFirebase } from '../firebase';
 import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { getApiUrl } from '../utils/api';
 import { 
@@ -10,6 +10,11 @@ import {
   AlertTriangle,
   Trash2,
   ShieldAlert,
+  ShieldCheck,
+  Lock,
+  LogOut,
+  Eye,
+  EyeOff,
   ChevronDown,
   Mail,
   Sparkles,
@@ -607,7 +612,7 @@ interface SettingsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   onLogout?: () => void | Promise<void>;
-  onDeleteAccount?: () => void | Promise<void>;
+  onDeleteAccount?: (params?: { password?: string; confirmText?: string }) => void | Promise<void>;
   navHistory?: SettingSection[];
   setNavHistory?: React.Dispatch<React.SetStateAction<SettingSection[]>> | ((history: SettingSection[]) => void);
   onPushSection?: (section: SettingSection) => void;
@@ -694,63 +699,14 @@ export default function SettingsDrawer({
 }: SettingsDrawerProps) {
   // Navigation stack to support nested options back-button navigation
   const [localNavHistory, setLocalNavHistory] = useState<SettingSection[]>(['main']);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
+  const [isLoggingOutAll, setIsLoggingOutAll] = useState(false);
+  const [logoutAllError, setLogoutAllError] = useState<string | null>(null);
   const [expandedFaqIndex, setExpandedFaqIndex] = useState<number | null>(null);
-  
-  const [customApiUrl, setCustomApiUrl] = useState(() => {
-    try {
-      return localStorage.getItem('sumora_custom_api_url') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
-
-  // Custom Firebase config state variables
-  const [fbApiKey, setFbApiKey] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).apiKey || '' : '';
-    } catch { return ''; }
-  });
-  const [fbProjectId, setFbProjectId] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).projectId || '' : '';
-    } catch { return ''; }
-  });
-  const [fbAuthDomain, setFbAuthDomain] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).authDomain || '' : '';
-    } catch { return ''; }
-  });
-  const [fbStorageBucket, setFbStorageBucket] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).storageBucket || '' : '';
-    } catch { return ''; }
-  });
-  const [fbMessagingSenderId, setFbMessagingSenderId] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).messagingSenderId || '' : '';
-    } catch { return ''; }
-  });
-  const [fbAppId, setFbAppId] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).appId || '' : '';
-    } catch { return ''; }
-  });
-  const [fbMeasurementId, setFbMeasurementId] = useState(() => {
-    try {
-      const saved = localStorage.getItem('sumora_firebase_config');
-      return saved ? JSON.parse(saved).measurementId || '' : '';
-    } catch { return ''; }
-  });
   
   const navHistory = propNavHistory || localNavHistory;
   const setNavHistory = propSetNavHistory || setLocalNavHistory;
@@ -885,16 +841,6 @@ export default function SettingsDrawer({
     }
 
     if (path) {
-      const isMobileApk = typeof window !== 'undefined' && (
-        window.location.origin.includes('capacitor://') || 
-        (window.location.origin.includes('localhost') && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
-      );
-
-      if (!isMobileApk) {
-        window.open(path, '_blank');
-        return;
-      }
-
       window.history.pushState(null, '', path);
       window.dispatchEvent(new PopStateEvent('popstate'));
       return;
@@ -1107,28 +1053,6 @@ export default function SettingsDrawer({
         return (
           <div className="space-y-0.5 animate-fadeIn">
             <button 
-              onClick={() => pushSection('privacy_api_config')}
-              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
-            >
-              <div className="flex flex-col">
-                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Backend Server URL</span>
-                <span className="text-[11px] text-zinc-400">Custom backend domain configuration</span>
-              </div>
-              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
-            </button>
-
-            <button 
-              onClick={() => pushSection('privacy_firebase_config')}
-              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
-            >
-              <div className="flex flex-col">
-                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Firebase Project Config</span>
-                <span className="text-[11px] text-zinc-400">Configure your Firestore and Google Auth keys</span>
-              </div>
-              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
-            </button>
-
-            <button 
               onClick={() => pushSection('privacy_delete')}
               className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group animate-fadeIn"
             >
@@ -1138,297 +1062,84 @@ export default function SettingsDrawer({
           </div>
         );
 
-      case 'privacy_api_config':
-        return (
-          <div className="px-5 py-4 space-y-5 animate-fadeIn">
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-zinc-300 block select-none">
-                Server API URL (HTTPS)
-              </label>
-              <input
-                type="url"
-                value={customApiUrl}
-                onChange={(e) => {
-                  setCustomApiUrl(e.target.value);
-                  setSaveSuccessMsg(null);
-                }}
-                placeholder="https://api.sumora.vedoworld.in"
-                className="w-full px-4 py-3 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-sm focus:outline-none focus:border-purple-500 font-mono"
-              />
-            </div>
-
-            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-2 text-xs text-zinc-400 leading-relaxed">
-              <p className="font-semibold text-zinc-300">💡 Important Notes:</p>
-              <p>
-                • <strong>Web App:</strong> No configuration needed! Web app deployed on Render will automatically use its own relative host.
-              </p>
-              <p>
-                • <strong>Android APK:</strong> Set this to your public Render URL (starting with <code>https://</code>) to allow image uploads and push notifications from the APK to your backend.
-              </p>
-            </div>
-
-            {saveSuccessMsg && (
-              <div className="bg-emerald-950/30 border border-emerald-900 text-emerald-400 text-xs p-2.5 rounded-lg text-center animate-fadeIn">
-                {saveSuccessMsg}
-              </div>
-            )}
-
-            <div className="flex gap-3 pt-2">
-              <button
-                onClick={() => {
-                  try {
-                    const trimmed = customApiUrl.trim();
-                    if (trimmed) {
-                      if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-                        alert("URL must start with http:// or https://");
-                        return;
-                      }
-                      localStorage.setItem('sumora_custom_api_url', trimmed);
-                      setSaveSuccessMsg("API URL successfully saved!");
-                    } else {
-                      localStorage.removeItem('sumora_custom_api_url');
-                      setSaveSuccessMsg("API URL reset to default!");
-                    }
-                  } catch (err: any) {
-                    alert("Failed to save: " + err.message);
-                  }
-                }}
-                className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
-              >
-                Save Config
-              </button>
-
-              <button
-                onClick={() => {
-                  setCustomApiUrl('');
-                  try {
-                    localStorage.removeItem('sumora_custom_api_url');
-                    setSaveSuccessMsg("API URL reset to default!");
-                  } catch {}
-                }}
-                className="py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-[0.98] border border-zinc-800 transition-all text-zinc-300 text-xs font-medium cursor-pointer border-0 outline-none"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-        );
-
-      case 'privacy_firebase_config':
-        return (
-          <div className="px-5 py-4 space-y-4 animate-fadeIn overflow-y-auto max-h-[80vh]">
-            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-1.5 text-xs text-zinc-400 leading-relaxed">
-              <p className="font-semibold text-zinc-300">⚙️ Custom Firebase Configuration</p>
-              <p>
-                Enter your Firebase Web App configuration credentials to authenticate Google Login and load feed items securely on your own domain or APK.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">API Key</label>
-                <input
-                  type="text"
-                  value={fbApiKey}
-                  onChange={(e) => { setFbApiKey(e.target.value); setSaveSuccessMsg(null); }}
-                  placeholder="AIzaSy..."
-                  className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Project ID</label>
-                  <input
-                    type="text"
-                    value={fbProjectId}
-                    onChange={(e) => { setFbProjectId(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="my-firebase-project"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Auth Domain</label>
-                  <input
-                    type="text"
-                    value={fbAuthDomain}
-                    onChange={(e) => { setFbAuthDomain(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="project.firebaseapp.com"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Storage Bucket</label>
-                  <input
-                    type="text"
-                    value={fbStorageBucket}
-                    onChange={(e) => { setFbStorageBucket(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="project.appspot.com"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Messaging Sender ID</label>
-                  <input
-                    type="text"
-                    value={fbMessagingSenderId}
-                    onChange={(e) => { setFbMessagingSenderId(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="123456789"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">App ID</label>
-                  <input
-                    type="text"
-                    value={fbAppId}
-                    onChange={(e) => { setFbAppId(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="1:1234:web:abcd"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider block">Measurement ID (Opt)</label>
-                  <input
-                    type="text"
-                    value={fbMeasurementId}
-                    onChange={(e) => { setFbMeasurementId(e.target.value); setSaveSuccessMsg(null); }}
-                    placeholder="G-XXXXXX"
-                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-purple-500 font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {saveSuccessMsg && (
-              <div className="bg-emerald-950/30 border border-emerald-900 text-emerald-400 text-xs p-2.5 rounded-lg text-center animate-fadeIn">
-                {saveSuccessMsg}
-              </div>
-            )}
-
-            <div className="flex gap-3 pt-2">
-              <button
-                onClick={() => {
-                  try {
-                    if (fbApiKey.trim() && fbProjectId.trim()) {
-                      const newConfig = {
-                        apiKey: fbApiKey.trim(),
-                        projectId: fbProjectId.trim(),
-                        authDomain: fbAuthDomain.trim(),
-                        storageBucket: fbStorageBucket.trim(),
-                        messagingSenderId: fbMessagingSenderId.trim(),
-                        appId: fbAppId.trim(),
-                        measurementId: fbMeasurementId.trim()
-                      };
-                      localStorage.setItem('sumora_firebase_config', JSON.stringify(newConfig));
-                      setSaveSuccessMsg("Firebase Configuration successfully saved! Please reload the app to apply changes.");
-                      setTimeout(() => {
-                        window.location.reload();
-                      }, 1500);
-                    } else {
-                      alert("API Key and Project ID are required!");
-                    }
-                  } catch (err: any) {
-                    alert("Failed to save: " + err.message);
-                  }
-                }}
-                className="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] transition-all text-white text-xs font-bold cursor-pointer border-0 outline-none"
-              >
-                Save Config
-              </button>
-
-              <button
-                onClick={() => {
-                  setFbApiKey('');
-                  setFbProjectId('');
-                  setFbAuthDomain('');
-                  setFbStorageBucket('');
-                  setFbMessagingSenderId('');
-                  setFbAppId('');
-                  setFbMeasurementId('');
-                  try {
-                    localStorage.removeItem('sumora_firebase_config');
-                    setSaveSuccessMsg("Firebase Configuration reset to default! Reloading...");
-                    setTimeout(() => {
-                      window.location.reload();
-                    }, 1500);
-                  } catch {}
-                }}
-                className="py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:scale-[0.98] border border-zinc-800 transition-all text-zinc-300 text-xs font-medium cursor-pointer border-0 outline-none"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-        );
-
       case 'privacy_delete':
         return (
-          <div className="px-5 py-4 space-y-6 animate-fadeIn">
+          <div className="px-5 py-4 space-y-5 animate-fadeIn">
             <div className="flex justify-center mb-2">
-              <div className="w-8 h-8 rounded-full bg-red-950/40 border border-red-900/50 flex items-center justify-center text-red-500 animate-pulse">
-                <ShieldAlert className="w-6 h-6 animate-pulse" />
+              <div className="w-10 h-10 rounded-full bg-red-950/40 border border-red-900/50 flex items-center justify-center text-red-500">
+                <ShieldAlert className="w-6 h-6" />
               </div>
             </div>
 
             <div className="space-y-2 text-center">
-              <h3 className="text-base font-black text-rose-500 tracking-tight">Are you absolutely sure?</h3>
+              <h3 className="text-base font-black text-rose-500 tracking-tight">Delete Account Permanently</h3>
               <p className="text-zinc-400 text-xs leading-relaxed max-w-sm mx-auto">
-                Deleting your Sumora user account is a permanent, non-reversible action. Please review what will be permanently deleted:
+                Deleting your Sumora account permanently removes your profile, saved pins, likes, and login credentials. Your username remains permanently retired and cannot be reused by anyone.
               </p>
             </div>
 
-            {/* List of affected data */}
             <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-3">
-              <div className="flex gap-2.5 items-start">
-                <span className="text-red-500 mt-0.5 text-xs select-none">✦</span>
-                <p className="text-zinc-300 text-[11px] leading-relaxed">
-                  <strong>Save History:</strong> All compiled boards and saved inspiration photos inside your library will be purged.
-                </p>
+              <div>
+                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider block mb-1.5">
+                  Verify Your Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showDeletePassword ? 'text' : 'password'}
+                    value={deletePassword}
+                    onChange={(e) => { setDeletePassword(e.target.value); setDeleteError(null); }}
+                    placeholder="Enter current password"
+                    className="w-full bg-black border border-zinc-800 rounded-xl px-3.5 py-2.5 pr-10 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-red-500 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDeletePassword(!showDeletePassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+                  >
+                    {showDeletePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-2.5 items-start">
-                <span className="text-red-500 mt-0.5 text-xs select-none">✦</span>
-                <p className="text-zinc-300 text-[11px] leading-relaxed">
-                  <strong>Custom Curation:</strong> All photos you have curated or published on the platform will be deleted.
-                </p>
-              </div>
-              <div className="flex gap-2.5 items-start">
-                <span className="text-red-500 mt-0.5 text-xs select-none">✦</span>
-                <p className="text-zinc-300 text-[11px] leading-relaxed">
-                  <strong>Credentials & Profile:</strong> Your unique username, display name, and active session logins inside Firebase will be permanently removed.
-                </p>
+
+              <div>
+                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider block mb-1.5">
+                  Type <span className="text-rose-400">DELETE</span> to confirm
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => { setDeleteConfirmText(e.target.value); setDeleteError(null); }}
+                  placeholder="DELETE"
+                  className="w-full bg-black border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-red-500 transition-colors font-mono"
+                />
               </div>
             </div>
 
             {deleteError && (
-              <div className="bg-red-950/30 border border-red-950 text-red-400 text-xs p-3 rounded-lg leading-relaxed text-center">
+              <div className="bg-red-950/30 border border-red-900 text-red-400 text-xs p-3 rounded-lg leading-relaxed text-center">
                 {deleteError}
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div className="space-y-2.5 pt-2">
+            <div className="space-y-2.5 pt-1">
               <button
-                disabled={isDeleting}
+                disabled={isDeleting || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
                 onClick={async () => {
                   if (!onDeleteAccount) return;
                   setIsDeleting(true);
                   setDeleteError(null);
                   try {
-                    await onDeleteAccount();
+                    await onDeleteAccount({ password: deletePassword, confirmText: deleteConfirmText.trim() });
+                    setDeletePassword('');
+                    setDeleteConfirmText('');
+                    setIsDeleting(false);
                     handleClose();
                   } catch (err: any) {
                     setDeleteError(err.message || 'An error occurred while deleting your account.');
                     setIsDeleting(false);
                   }
                 }}
-                className="w-full py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-black tracking-wide flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-red-650 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-black tracking-wide flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
               >
                 {isDeleting ? (
                   <span>DELETING ACCOUNT...</span>
@@ -1467,7 +1178,7 @@ export default function SettingsDrawer({
             >
               <div className="flex flex-col">
                 <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Logout All Devices</span>
-                <span className="text-[10px] text-amber-500 font-medium">इस विकल्प को बाद में कार्यान्वित किया जाएगा</span>
+                <span className="text-[11px] text-zinc-400">Revoke sessions across all devices</span>
               </div>
               <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
             </button>
@@ -1478,6 +1189,96 @@ export default function SettingsDrawer({
               <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Account Security Info</span>
               <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
             </button>
+          </div>
+        );
+
+      case 'security_logged':
+        return (
+          <div className="px-5 py-4 space-y-4 animate-fadeIn">
+            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-3">
+              <div className="flex items-center gap-2 text-green-400 text-xs font-bold">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Verified Active Session</span>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <p className="text-zinc-400">Email: <span className="text-white font-semibold">{auth?.currentUser?.email || 'Not available'}</span></p>
+                <p className="text-zinc-400">Account ID: <span className="text-zinc-300 font-mono text-[11px]">{auth?.currentUser?.uid || 'Not available'}</span></p>
+                <p className="text-zinc-400">Email Verified: <span className="text-green-400 font-semibold">{auth?.currentUser?.emailVerified ? 'Yes' : 'Verified via OTP'}</span></p>
+              </div>
+            </div>
+          </div>
+        );
+
+      case 'security_logout':
+        return (
+          <div className="px-5 py-4 space-y-5 animate-fadeIn">
+            <div className="flex justify-center">
+              <div className="w-10 h-10 rounded-full bg-purple-950/50 border border-purple-700/50 flex items-center justify-center text-purple-400">
+                <LogOut className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-base font-bold text-white">Logout All Devices</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                This will immediately revoke refresh tokens and sign out your account on this device and any other logged-in devices.
+              </p>
+            </div>
+            {logoutAllError && (
+              <div className="bg-red-950/30 border border-red-900 text-red-400 text-xs p-3 rounded-lg text-center">
+                {logoutAllError}
+              </div>
+            )}
+            <button
+              disabled={isLoggingOutAll}
+              onClick={async () => {
+                setIsLoggingOutAll(true);
+                setLogoutAllError(null);
+                try {
+                  if (isRealFirebase && auth?.currentUser) {
+                    const token = await auth.currentUser.getIdToken(true);
+                    const res = await fetch(getApiUrl('/api/auth/logout-all'), {
+                      method: 'POST',
+                      headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json'
+                      }
+                    });
+                    if (!res.ok) {
+                      const errData = await res.json().catch(() => ({}));
+                      throw new Error(errData?.error || 'Failed to revoke all sessions.');
+                    }
+                  }
+                  if (onLogout) {
+                    await onLogout();
+                  }
+                  handleClose();
+                } catch (err: any) {
+                  setLogoutAllError(err?.message || 'Failed to logout all devices.');
+                } finally {
+                  setIsLoggingOutAll(false);
+                }
+              }}
+              className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>{isLoggingOutAll ? 'Revoking All Sessions...' : 'Confirm Logout All Devices'}</span>
+            </button>
+          </div>
+        );
+
+      case 'security_info':
+        return (
+          <div className="px-5 py-4 space-y-3 animate-fadeIn">
+            <div className="bg-zinc-950/80 border border-zinc-900 p-4 rounded-xl space-y-2.5 text-xs text-zinc-300">
+              <div className="flex items-center gap-2 text-white font-bold">
+                <Lock className="w-4 h-4 text-purple-400" />
+                <span>Account Protections Active</span>
+              </div>
+              <p className="text-zinc-400">• Passwords encrypted with bcrypt cryptographic hashing on server.</p>
+              <p className="text-zinc-400">• Email ownership verified with single-use expiring OTP codes.</p>
+              <p className="text-zinc-400">• Brute-force rate limiting and automatic session revocation on password reset.</p>
+              <p className="text-zinc-400">• Unique username permanently bound to your account.</p>
+            </div>
           </div>
         );
 
@@ -2032,26 +1833,6 @@ export default function SettingsDrawer({
               className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
             >
               <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Website</span>
-              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
-            </button>
-            <button 
-              onClick={() => pushSection('privacy_api_config')}
-              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
-            >
-              <div className="flex flex-col">
-                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Server API Config</span>
-                <span className="text-[11px] text-zinc-400">Custom backend domain configuration</span>
-              </div>
-              <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
-            </button>
-            <button 
-              onClick={() => pushSection('privacy_firebase_config')}
-              className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-zinc-900/60 active:bg-zinc-950 transition-all text-left group"
-            >
-              <div className="flex flex-col">
-                <span className="text-zinc-100 group-hover:text-white text-base font-medium tracking-tight">Firebase Configuration</span>
-                <span className="text-[11px] text-zinc-400">Configure your Firestore and Google Auth keys</span>
-              </div>
               <ChevronRight className="w-5 h-5 text-zinc-550 shrink-0" strokeWidth={1.5} />
             </button>
           </div>

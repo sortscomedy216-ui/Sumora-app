@@ -41,10 +41,10 @@ export default function SkeletonFeed() {
       <header className="sticky top-0 z-50 bg-black border-b border-zinc-900/40 py-4 px-4 sm:px-6 shrink-0 select-none">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
           
-          {/* Logo with Sumora Brand Typography */}
-          <div className="flex items-center gap-2.5 cursor-pointer">
-            <SumoraLogo className="w-9 h-9 border border-zinc-800/40" />
-            <span className="text-2xl font-black font-sans tracking-tight text-white select-none">
+          {/* Sumora Brand Logo & Typography */}
+          <div className="flex items-center gap-2 cursor-pointer">
+            <SumoraLogo className="w-8 h-8" />
+            <span className="text-xl font-black font-sans tracking-tight text-white select-none">
               Sumora
             </span>
           </div>

@@ -18,10 +18,25 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
   const [tagsInput, setTagsInput] = useState('');
   const [aspectRatio, setAspectRatio] = useState<'aspect-[1/1]' | 'aspect-[3/4]' | 'aspect-[2/3]' | 'aspect-[9/16]'>('aspect-[3/4]');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const isValidHttpUrl = (val: string): boolean => {
+    try {
+      const u = new URL(val);
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!title.trim() || !imageUrl.trim()) return;
+    if (!isValidHttpUrl(imageUrl.trim())) {
+      setFormError('Image URL must start with https:// or http://');
+      return;
+    }
 
     const tags = tagsInput
       .split(',')
@@ -30,9 +45,9 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
 
     const newPin: Pin = {
       id: `custom-pin-${Date.now()}`,
-      title,
-      description: description || 'No description provided.',
-      imageUrl,
+      title: title.trim(),
+      description: description.trim() || 'No description provided.',
+      imageUrl: imageUrl.trim(),
       category,
       aspectRatio,
       likesCount: 1,
@@ -51,6 +66,7 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
   // Fun helper to generate a stunning landscape or visual photo from professional seeds
   const generateRandomAestheticInfo = () => {
     setIsGenerating(true);
+    setFormError(null);
     const keywords = ['creative', 'spiritual', 'fashion', 'painting', 'minimal', 'universe', 'indian-fusion', 'cyberpunk', 'temple'];
     const randomKeyword = keywords[Math.floor(Math.random() * keywords.length)];
     const randomSeed = Math.floor(Math.random() * 1000);
@@ -95,6 +111,12 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs font-medium">
+              {formError}
+            </div>
+          )}
+
           {/* Title input */}
           <div className="space-y-1">
             <label className="text-xs font-semibold text-zinc-400 font-mono">PIN TITLE *</label>
@@ -129,7 +151,7 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
                 required
                 placeholder="https://images.unsplash.com/... or picsum.photos/..."
                 value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
+                onChange={(e) => { setImageUrl(e.target.value); setFormError(null); }}
                 className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm focus:outline-hidden focus:border-white focus:ring-1 focus:ring-white transition-all text-white"
               />
               <button
@@ -146,13 +168,13 @@ export default function AddPinModal({ onClose, onAddPin, allCategories = CATEGOR
           </div>
 
           {/* Image preview box */}
-          {imageUrl && (
+          {imageUrl && isValidHttpUrl(imageUrl.trim()) && (
             <div className="rounded-xl overflow-hidden bg-black/40 h-32 flex items-center justify-center p-2 border border-zinc-800 border-dashed">
               <img
                 src={imageUrl}
                 alt="Upload preview"
                 referrerPolicy="no-referrer"
-                onError={() => alert('Invalid image URL or cross-origin blocked. Try using another free Unsplash link.')}
+                onError={() => setFormError('Invalid image URL or cross-origin blocked. Try another HTTPS image link.')}
                 className="h-full object-contain rounded-lg"
               />
             </div>

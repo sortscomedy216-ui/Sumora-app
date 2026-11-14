@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-dotenv.config();
+dotenv.config({ override: true });
 
 import express from "express";
 import cors from "cors";
@@ -14,6 +14,7 @@ import { initializeApp, getApps, getApp, App, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
+import { GoogleAuth } from "google-auth-library";
 
 // Uncaught exceptions & unhandled rejections handler to prevent silent crashes and print detailed error logs
 process.on("uncaughtException", (err) => {
@@ -128,8 +129,45 @@ async function startServer() {
   };
   debugBrevo();
 
-  // Allow cross-origin resource sharing (critical for Android Capacitor WebView origins)
-  app.use(cors());
+  // Allow trusted web/AI Studio/Render/Capacitor origins + native/server requests without Origin header
+  const allowedOriginPatterns = [
+    /^https:\/\/([a-z0-9-]+\.)*vedoworld\.in$/i,
+    /^https:\/\/([a-z0-9-]+\.)+onrender\.com$/i,
+    /^https:\/\/([a-z0-9-]+\.)+run\.app$/i,
+    /^https?:\/\/localhost(:\d+)?$/i,
+    /^https?:\/\/127\.0\.0\.1(:\d+)?$/i,
+    /^capacitor:\/\/localhost$/i,
+    /^ionic:\/\/localhost$/i
+  ];
+  const configuredFrontendOrigin = stripUnicodeSafe(process.env.FRONTEND_URL || process.env.VITE_APP_URL);
+  function stripUnicodeSafe(v: string | undefined): string {
+    return v ? v.replace(/[^\x20-\x7E]/g, "").trim().replace(/\/$/, "") : "";
+  }
+
+  app.use(cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const cleanOrigin = origin.trim().replace(/\/$/, "");
+      if (configuredFrontendOrigin && cleanOrigin === configuredFrontendOrigin) {
+        return callback(null, true);
+      }
+      if (allowedOriginPatterns.some((rx) => rx.test(cleanOrigin))) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origin not allowed by CORS policy"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "Accept"]
+  }));
+
+  // Reject disallowed CORS requests cleanly without stacktrace leakage
+  app.use((err: any, req: any, res: any, next: any) => {
+    if (err && String(err.message || "").includes("CORS policy")) {
+      return res.status(403).json({ error: "Forbidden: Cross-origin request denied." });
+    }
+    return next(err);
+  });
 
   // Disable powered by header for security
   app.disable("x-powered-by");
@@ -139,26 +177,85 @@ async function startServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-XSS-Protection", "1; mode=block");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
     if (process.env.NODE_ENV === "production") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
     }
     next();
   });
   
-  // Request Logging
+  // Request Logging (paths only, never secrets or bodies)
   app.use((req, res, next) => {
-    console.log(`[Express] incoming request: ${req.method} ${req.url}`);
+    console.log(`[Express] incoming request: ${req.method} ${req.path}`);
     next();
   });
 
-  // Global parse middlewares with elevated size limits to handle image base64 uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Bounded sliding-window rate limiter factory (Render-safe memory footprint)
+  const routeRateBuckets = new Map<string, number[]>();
+  const createRateLimiter = (bucketName: string, maxRequests: number, windowMs: number, errorMessage: string) => {
+    return (req: any, res: any, next: any) => {
+      const now = Date.now();
+      const clientIp = String(req.ip || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+      const key = `${bucketName}:${clientIp}`;
+      const recent = (routeRateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+      if (recent.length >= maxRequests) {
+        const oldest = recent[0] || now;
+        const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+        res.setHeader("Retry-After", String(retryAfterSec));
+        return res.status(429).json({ error: errorMessage });
+      }
+      recent.push(now);
+      routeRateBuckets.set(key, recent);
+      return next();
+    };
+  };
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, timestamps] of routeRateBuckets.entries()) {
+      const fresh = timestamps.filter((ts) => now - ts < 15 * 60 * 1000);
+      if (fresh.length === 0) {
+        routeRateBuckets.delete(key);
+      } else {
+        routeRateBuckets.set(key, fresh);
+      }
+    }
+  }, 120000).unref();
+
+  const isSafeHttpUrl = (val: any): boolean => {
+    if (typeof val !== "string" || val.trim().length < 10 || val.trim().length > 2048) return false;
+    try {
+      const parsed = new URL(val.trim());
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  };
+
+  const isSafeDocId = (val: any): boolean => {
+    return typeof val === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(val.trim());
+  };
+
+  // Global parse middlewares bounded to 15mb to avoid OOM DoS on Render
+  app.use(express.json({ limit: "15mb" }));
+  app.use(express.urlencoded({ limit: "15mb", extended: true }));
 
   // Strict Parameter Type Sanitization Middleware (Prevents prototype pollution and NoSQL Injection)
   app.use((req, res, next) => {
     if (req.body && typeof req.body === "object") {
-      const keysToSanitize = ["email", "username", "password", "otp", "identifier", "token", "targetUid"];
+      const keysToSanitize = [
+        "email",
+        "username",
+        "password",
+        "confirmPassword",
+        "newPassword",
+        "confirmNewPassword",
+        "otp",
+        "identifier",
+        "token",
+        "targetUid",
+        "confirmText"
+      ];
       for (const key of keysToSanitize) {
         if (req.body[key] !== undefined && req.body[key] !== null) {
           if (typeof req.body[key] !== "string" && typeof req.body[key] !== "boolean") {
@@ -178,13 +275,318 @@ async function startServer() {
   });
 
   // ==========================================
+  // IDEMPOTENT FIRESTORE COLLECTIONS & RULES SYNCHRONIZER
+  // Guarantees all 13 collections exist without overwriting or duplicating existing data
+  // ==========================================
+  const syncCollectionsAndRules = async () => {
+    const results: any = {
+      collectionsChecked: 13,
+      rulesStatus: "pending",
+      details: {}
+    };
+
+    if (!firebaseAdminApp) {
+      console.warn("[Database Sync] Firebase Admin App is not initialized. Skipping automated sync.");
+      return { error: "Firebase Admin is not configured." };
+    }
+
+    const adminDb = getFirestore(firebaseAdminApp);
+    console.log("[Database Sync] Starting idempotent database collection and rules verification...");
+
+    // 1. Categories
+    const categoriesList = ["Fashion", "Wallpaper", "Photography", "Anime", "Nature", "Art", "Architecture", "Travel", "Technology", "Fitness", "Food"];
+    const catStatus: any = { created: [], existing: [] };
+    for (const cat of categoriesList) {
+      const docRef = adminDb.collection("categories").doc(cat);
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        await docRef.set({ name: cat, createdAt: FieldValue.serverTimestamp(), active: true });
+        catStatus.created.push(cat);
+      } else {
+        catStatus.existing.push(cat);
+      }
+    }
+    results.details.categories = catStatus;
+
+    // 2. Pages (Static system policies)
+    const defaultPages: Record<string, { title: string; content: string }> = {
+      "privacy-policy": {
+        title: "Privacy Policy",
+        content: "Sumora respects and protects your privacy. We store only essential profile data and never share private credentials with third parties."
+      },
+      "terms-of-service": {
+        title: "Terms of Service",
+        content: "Welcome to Sumora. By accessing or using our platform, you agree to comply with all community policies and intellectual property rights."
+      },
+      "community-guidelines": {
+        title: "Community Guidelines",
+        content: "Sumora is an inspiration community. Please upload safe, original, or properly attributed content. Inappropriate or abusive content will be removed."
+      },
+      "copyright": {
+        title: "Copyright & DMCA",
+        content: "Sumora respects the intellectual property rights of others. If you believe your copyrighted work has been infringed, please reach out via our contact channels."
+      }
+    };
+    const pagesStatus: any = { created: [], existing: [] };
+    for (const [pageId, pData] of Object.entries(defaultPages)) {
+      const docRef = adminDb.collection("pages").doc(pageId);
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        await docRef.set({
+          title: pData.title,
+          content: pData.content,
+          published: true,
+          version: "1.0",
+          lastUpdated: FieldValue.serverTimestamp()
+        });
+        pagesStatus.created.push(pageId);
+      } else {
+        pagesStatus.existing.push(pageId);
+      }
+    }
+    results.details.pages = pagesStatus;
+
+    // 3. Tags
+    const defaultTags = ["trending", "wallpaper", "aesthetic", "nature", "photography"];
+    const tagsStatus: any = { created: [], existing: [] };
+    for (const tag of defaultTags) {
+      const docRef = adminDb.collection("tags").doc(tag);
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        await docRef.set({ name: tag, count: 0, createdAt: FieldValue.serverTimestamp() });
+        tagsStatus.created.push(tag);
+      } else {
+        tagsStatus.existing.push(tag);
+      }
+    }
+    results.details.tags = tagsStatus;
+
+    // 4. Notifications
+    const notifRef = adminDb.collection("notifications").doc("welcome");
+    const notifSnap = await notifRef.get();
+    if (!notifSnap.exists) {
+      await notifRef.set({
+        title: "Welcome to Sumora",
+        body: "Discover, curate, and share high quality visual pins on Sumora.",
+        type: "announcement",
+        createdAt: FieldValue.serverTimestamp()
+      });
+      results.details.notifications = { welcomeCreated: true };
+    } else {
+      results.details.notifications = { welcomeCreated: false, status: "Already present" };
+    }
+
+    // 5. Admins (Ensure ONLY designated admin email harivant77@gmail.com holds active admin privileges)
+    const adminRef = adminDb.collection("admins").doc("system_admin");
+    const adminSnap = await adminRef.get();
+    if (!adminSnap.exists) {
+      await adminRef.set({
+        role: "admin",
+        isActive: false,
+        createdAt: FieldValue.serverTimestamp(),
+        note: "System administrator anchor document"
+      });
+      results.details.admins = { systemAdminCreated: true };
+    } else {
+      results.details.admins = { systemAdminCreated: false, status: "Already present" };
+    }
+
+    // Revoke any non-designated admin documents so all other users stay strictly normal users
+    const allAdminDocs = await adminDb.collection("admins").get();
+    for (const d of allAdminDocs.docs) {
+      if (d.id === "system_admin") continue;
+      const dEmail = String(d.data()?.email || "").toLowerCase().trim();
+      if (dEmail !== "harivant77@gmail.com") {
+        await d.ref.delete().catch(() => {});
+      }
+    }
+
+    // 6. Usernames
+    const reservedUsernames = ["admin", "sumora", "support"];
+    const userNamesStatus: any = { reserved: [], existing: [] };
+    for (const u of reservedUsernames) {
+      const uRef = adminDb.collection("usernames").doc(u);
+      const uSnap = await uRef.get();
+      if (!uSnap.exists) {
+        await uRef.set({ uid: "system", claimedAt: FieldValue.serverTimestamp(), reserved: true });
+        userNamesStatus.reserved.push(u);
+      } else {
+        userNamesStatus.existing.push(u);
+      }
+    }
+    results.details.usernames = userNamesStatus;
+
+    // 7. Posts
+    const postsCheck = await adminDb.collection("posts").limit(1).get();
+    if (postsCheck.empty) {
+      const welcomePostRef = adminDb.collection("posts").doc("welcome_pin");
+      await welcomePostRef.set({
+        id: "welcome_pin",
+        title: "Welcome to Sumora",
+        caption: "Explore stunning photography, wallpapers, and aesthetic inspiration.",
+        category: "Wallpaper",
+        imageUrl: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80",
+        aspectRatio: "1:1",
+        likesCount: 0,
+        comments: [],
+        author: {
+          uid: "system",
+          username: "sumora",
+          displayName: "Sumora Official",
+          photoURL: ""
+        },
+        moderationStatus: "safe",
+        createdAt: FieldValue.serverTimestamp()
+      });
+      results.details.posts = { welcomePinCreated: true };
+    } else {
+      results.details.posts = { count: postsCheck.size, status: "Existing posts preserved" };
+    }
+
+    // 8-13. Readiness & Metadata documents for remaining collections
+    const structuralCollections = [
+      { name: "users", doc: "_schema", data: { description: "Sumora user accounts registry", createdAt: FieldValue.serverTimestamp() } },
+      { name: "otps", doc: "_schema", data: { description: "Secure temporary OTP records", createdAt: FieldValue.serverTimestamp() } },
+      { name: "likes", doc: "_schema", data: { description: "User pin likes mapping index", createdAt: FieldValue.serverTimestamp() } },
+      { name: "saved_posts", doc: "_schema", data: { description: "User saved pins board mapping", createdAt: FieldValue.serverTimestamp() } },
+      { name: "fcm_tokens", doc: "_schema", data: { description: "Active device FCM tokens registry", createdAt: FieldValue.serverTimestamp() } },
+      { name: "deleted_pins", doc: "_schema", data: { description: "Tombstone records for deleted pins", createdAt: FieldValue.serverTimestamp() } }
+    ];
+
+    for (const item of structuralCollections) {
+      const colRef = adminDb.collection(item.name).doc(item.doc);
+      const snap = await colRef.get();
+      if (!snap.exists) {
+        await colRef.set(item.data);
+        results.details[item.name] = { initialized: true };
+      } else {
+        results.details[item.name] = { initialized: false, status: "Already present" };
+      }
+    }
+
+    // 14. Rules Sync (Firestore Security Rules deployment check)
+    const saKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+    if (saKey) {
+      try {
+        const sa = JSON.parse(saKey.trim());
+        const auth = new GoogleAuth({
+          credentials: sa,
+          scopes: ["https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/firebase"]
+        });
+        const client = await auth.getClient();
+        const tokenRes = await client.getAccessToken();
+        const accessToken = tokenRes.token;
+        const projectId = sa.project_id || process.env.VITE_FIREBASE_PROJECT_ID || "vedo-6afb8";
+
+        const rulesPath = path.resolve(process.cwd(), "firestore.rules");
+        const rulesContent = fs.readFileSync(rulesPath, "utf8");
+
+        let rulesNeedDeploy = true;
+        try {
+          const releaseRes = await fetch(`https://firebaserules.googleapis.com/v1/projects/${projectId}/releases/cloud.firestore`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          if (releaseRes.ok) {
+            const relData: any = await releaseRes.json();
+            if (relData.rulesetName) {
+              const rulesetRes = await fetch(`https://firebaserules.googleapis.com/v1/${relData.rulesetName}`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+              });
+              if (rulesetRes.ok) {
+                const rsData: any = await rulesetRes.json();
+                if (rsData.source?.files?.[0]?.content?.trim() === rulesContent.trim()) {
+                  rulesNeedDeploy = false;
+                  results.rulesStatus = "Rules already deployed & identical in Firebase Cloud (skipped deploy)";
+                  console.log("[Rules Sync] Current cloud rules match local firestore.rules exactly. No redeployment needed.");
+                }
+              }
+            }
+          }
+        } catch (checkErr) {
+          // Proceed to deploy attempt
+        }
+
+        if (rulesNeedDeploy) {
+          console.log(`[Rules Sync] Creating new ruleset for project: ${projectId}...`);
+          const createRulesetRes = await fetch(`https://firebaserules.googleapis.com/v1/projects/${projectId}/rulesets`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              source: {
+                files: [{ name: "firestore.rules", content: rulesContent }]
+              }
+            })
+          });
+
+          if (createRulesetRes.ok) {
+            const newRs: any = await createRulesetRes.json();
+            const patchReleaseRes = await fetch(`https://firebaserules.googleapis.com/v1/projects/${projectId}/releases/cloud.firestore`, {
+              method: "PATCH",
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                release: {
+                  name: `projects/${projectId}/releases/cloud.firestore`,
+                  rulesetName: newRs.name
+                }
+              })
+            });
+
+            if (patchReleaseRes.ok) {
+              results.rulesStatus = `Rules successfully deployed and released to Firebase Cloud (${newRs.name})!`;
+              console.log("[Rules Sync] Rules deployed successfully!");
+            } else {
+              results.rulesStatus = `Ruleset created (${newRs.name}), release update status: ${patchReleaseRes.status}`;
+            }
+          } else {
+            const errData = await createRulesetRes.text();
+            results.rulesStatus = `Ruleset creation notice (${createRulesetRes.status}): ${errData.slice(0, 150)}`;
+          }
+        }
+      } catch (rErr: any) {
+        results.rulesStatus = `Rules verification notice: ${rErr?.message || rErr}`;
+      }
+    } else {
+      results.rulesStatus = "FIREBASE_SERVICE_ACCOUNT_KEY not present; skipped cloud rules deploy.";
+    }
+
+    console.log("[Database Sync] Idempotent sync completed successfully.");
+    return results;
+  };
+
+  // Endpoint to run or verify sync manually (Admin-only)
+  app.post("/api/admin/sync-database-and-rules", (req, res, next) => verifyAdmin(req, res, next), async (req, res): Promise<any> => {
+    try {
+      const syncResult = await syncCollectionsAndRules();
+      return res.json(syncResult);
+    } catch (err: any) {
+      console.error("[Database Sync API Error]:", err);
+      return res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
+  // Automatically trigger sync on startup in background
+  syncCollectionsAndRules().catch(err => {
+    console.warn("[Startup Database Sync Notice]:", err?.message || err);
+  });
+
+  // ==========================================
   // REAL-TIME MEMORY CACHE FOR PAGES (REDUCES FIRESTORE READ OPERATIONS)
   // ==========================================
   const pagesCache = new Map<string, any>();
 
   const initPagesCache = () => {
+    if (!firebaseAdminApp) {
+      console.warn("[Pages Cache] Firebase Admin is not configured; skipping pages listener.");
+      return;
+    }
     try {
-      const adminDb = getFirestore();
+      const adminDb = getFirestore(firebaseAdminApp);
       console.log("[Pages Cache] Initializing real-time Firestore listener on 'pages' collection...");
       
       adminDb.collection("pages").onSnapshot((snapshot) => {
@@ -213,7 +615,7 @@ async function startServer() {
   initPagesCache();
 
   // GET /api/pages - Returns the full cached list of published pages with content (allows direct prefetching)
-  app.get("/api/pages", (req, res) => {
+  app.get("/api/pages", createRateLimiter("pages_list", 120, 60000, "Too many page requests. Please try again shortly."), (req, res) => {
     const list: any[] = [];
     pagesCache.forEach((page) => {
       if (page.published) {
@@ -230,7 +632,7 @@ async function startServer() {
   });
 
   // GET /api/pages/:id - Returns specific cached page by ID
-  app.get("/api/pages/:id", (req, res) => {
+  app.get("/api/pages/:id", createRateLimiter("pages_item", 120, 60000, "Too many page requests. Please try again shortly."), (req, res) => {
     const { id } = req.params;
     const page = pagesCache.get(id);
     if (!page) {
@@ -246,8 +648,12 @@ async function startServer() {
   const deletedPinsCache = new Set<string>();
 
   const initPostsAndDeletedCache = () => {
+    if (!firebaseAdminApp) {
+      console.warn("[Posts Cache] Firebase Admin is not configured; skipping posts listener.");
+      return;
+    }
     try {
-      const adminDb = getFirestore();
+      const adminDb = getFirestore(firebaseAdminApp);
       console.log("[Posts Cache] Initializing real-time Firestore listener on 'posts' collection...");
       
       adminDb.collection("posts").onSnapshot((snapshot) => {
@@ -297,7 +703,7 @@ async function startServer() {
   initPostsAndDeletedCache();
 
   // POST /api/user-interest - Returns smart personalized feed recommended for the user (using Combined Interest Score)
-  app.post("/api/user-interest", (req, res) => {
+  app.post("/api/user-interest", createRateLimiter("user_interest", 120, 60000, "Too many feed requests. Please wait a moment."), (req, res) => {
     try {
       const { userId, signals, excludePinIds } = req.body || {};
       const sig = signals || {};
@@ -434,56 +840,161 @@ async function startServer() {
   });
 
   // ==========================================
-  // BREVO EMAIL OTP AUTHENTICATION SYSTEM
+  // BREVO EMAIL OTP & SECURE AUTHENTICATION SYSTEM
   // ==========================================
-  
-  // Rate limiter for OTP requests (in-memory, mapping email to timestamp)
+
   const otpRateLimit = new Map<string, number>();
-  const ipRateLimit = new Map<string, number>();
+  const otpIpTimestamps = new Map<string, number[]>();
+  const loginIpTimestamps = new Map<string, number[]>();
   const failedLoginAttempts = new Map<string, { count: number; lockoutUntil: number }>();
-  
-  // Daily Global Limit
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [k, ts] of otpRateLimit.entries()) {
+      if (now - ts > 5 * 60 * 1000) otpRateLimit.delete(k);
+    }
+    for (const [k, arr] of otpIpTimestamps.entries()) {
+      const fresh = arr.filter((ts) => now - ts < 5 * 60 * 1000);
+      if (fresh.length === 0) otpIpTimestamps.delete(k);
+      else otpIpTimestamps.set(k, fresh);
+    }
+    for (const [k, arr] of loginIpTimestamps.entries()) {
+      const fresh = arr.filter((ts) => now - ts < 5 * 60 * 1000);
+      if (fresh.length === 0) loginIpTimestamps.delete(k);
+      else loginIpTimestamps.set(k, fresh);
+    }
+    for (const [k, data] of failedLoginAttempts.entries()) {
+      if (data.lockoutUntil > 0 && data.lockoutUntil < now) {
+        failedLoginAttempts.delete(k);
+      }
+    }
+  }, 180000).unref();
+
   let dailyOtpCount = 0;
   let lastOtpResetDate = new Date().toDateString();
-  
-  app.post("/api/auth/check-username", async (req, res): Promise<any> => {
-    console.log(`[Auth API] /check-username called with body:`, req.body);
+
+  const COMMON_WEAK_PASSWORDS = new Set([
+    "password", "password1", "password123", "12345678", "123456789", "1234567890",
+    "qwerty123", "qwertyui", "abc12345", "welcome1", "welcome123", "admin123",
+    "sumora123", "iloveyou", "letmein1", "football1", "monkey123", "aaaaaaaa"
+  ]);
+
+  const validateStrongPassword = (password: string): { valid: boolean; error?: string } => {
+    if (typeof password !== "string" || password.length < 8) {
+      return { valid: false, error: "Password must be at least 8 characters long." };
+    }
+    if (password.length > 128) {
+      return { valid: false, error: "Password must not exceed 128 characters." };
+    }
+    if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      return { valid: false, error: "Weak password rejected: include both letters and numbers (min 8 chars)." };
+    }
+    if (COMMON_WEAK_PASSWORDS.has(password.toLowerCase())) {
+      return { valid: false, error: "This password is too common. Please choose a stronger password." };
+    }
+    return { valid: true };
+  };
+
+  const stripUnicode = (str: string | undefined) => {
+    if (!str) return "";
+    return str.replace(/[^\x20-\x7E]/g, "").trim();
+  };
+
+  const findUserDoc = async (adminDb: FirebaseFirestore.Firestore, identifier: string, emailOnly = false) => {
+    let clean = String(identifier || "").trim();
+    if (!emailOnly && clean.startsWith("@") && !clean.slice(1).includes("@")) {
+      clean = clean.slice(1).trim();
+    }
+    const lower = clean.toLowerCase();
+    if (!lower) return null;
+
+    if (emailOnly || clean.includes("@")) {
+      const byLower = await adminDb.collection("users").where("emailLowercase", "==", lower).limit(1).get();
+      if (!byLower.empty) return byLower.docs[0];
+      const byExactLower = await adminDb.collection("users").where("email", "==", lower).limit(1).get();
+      if (!byExactLower.empty) return byExactLower.docs[0];
+      if (clean !== lower) {
+        const byRaw = await adminDb.collection("users").where("email", "==", clean).limit(1).get();
+        if (!byRaw.empty) return byRaw.docs[0];
+      }
+      return null;
+    }
+
+    const byUsernameLower = await adminDb.collection("users").where("usernameLowercase", "==", lower).limit(1).get();
+    if (!byUsernameLower.empty) return byUsernameLower.docs[0];
+    const byUsername = await adminDb.collection("users").where("username", "==", lower).limit(1).get();
+    if (!byUsername.empty) return byUsername.docs[0];
+    if (clean !== lower) {
+      const byRawUsername = await adminDb.collection("users").where("username", "==", clean).limit(1).get();
+      if (!byRawUsername.empty) return byRawUsername.docs[0];
+    }
+    return null;
+  };
+
+  const isEmailAlreadyRegistered = async (
+    adminDb: FirebaseFirestore.Firestore,
+    adminAuth: ReturnType<typeof getAuth>,
+    cleanEmail: string
+  ): Promise<boolean> => {
+    const [byLower, byExact] = await Promise.all([
+      adminDb.collection("users").where("emailLowercase", "==", cleanEmail).limit(1).get(),
+      adminDb.collection("users").where("email", "==", cleanEmail).limit(1).get()
+    ]);
+    if (!byLower.empty || !byExact.empty) return true;
+
+    try {
+      await adminAuth.getUserByEmail(cleanEmail);
+      return true;
+    } catch (e: any) {
+      if (e.code !== "auth/user-not-found") {
+        throw e;
+      }
+    }
+    return false;
+  };
+
+  const RESERVED_USERNAMES = new Set(["admin", "sumora", "support", "root", "system", "administrator", "moderator"]);
+
+  const isUsernameTaken = async (adminDb: FirebaseFirestore.Firestore, cleanUsername: string): Promise<boolean> => {
+    if (RESERVED_USERNAMES.has(cleanUsername)) return true;
+    const [docSnap, byLower, byExact] = await Promise.all([
+      adminDb.collection("usernames").doc(cleanUsername).get(),
+      adminDb.collection("users").where("usernameLowercase", "==", cleanUsername).limit(1).get(),
+      adminDb.collection("users").where("username", "==", cleanUsername).limit(1).get()
+    ]);
+    return docSnap.exists || !byLower.empty || !byExact.empty;
+  };
+
+  app.post("/api/auth/check-username", createRateLimiter("check_username", 45, 60000, "Too many username checks. Please wait a minute."), async (req, res): Promise<any> => {
     try {
       const { username } = req.body;
-      if (!username || !/^[a-z0-9_.]{3,20}$/.test(username)) {
-        console.log(`[Auth API] Username ${username} format invalid`);
-        return res.json({ available: false, error: "Invalid format" });
+      const cleanUsername = String(username || "").toLowerCase().trim();
+      if (!cleanUsername || !/^[a-z0-9_.]{3,20}$/.test(cleanUsername)) {
+        return res.json({ available: false, error: "Username must be 3-20 characters (a-z, 0-9, _, .)" });
       }
-      
-      const { isSafeWord } = await import('./src/lib/moderation.js');
-      if (!isSafeWord(username)) {
-        console.log(`[Auth API] Username ${username} failed safety check`);
+
+      const { isSafeWord } = await import("./src/lib/moderation.js");
+      if (!isSafeWord(cleanUsername)) {
         return res.json({ available: false, error: "This username is unavailable." });
       }
 
       if (!firebaseAdminApp) {
-        console.error(`[Auth API] Firebase admin not configured`);
         return res.status(500).json({ error: "Firebase not configured" });
       }
       const adminDb = getFirestore(firebaseAdminApp);
-      console.log(`[Auth API] Checking availability of username: ${username}`);
-      // Check both 'usernames' collection and query 'users' collection to be absolutely sure
-      const docRef = adminDb.collection("usernames").doc(username);
-      const docSnap = await docRef.get();
-      const usersQuery = await adminDb.collection("users").where("username", "==", username).limit(1).get();
-      const isTaken = docSnap.exists || !usersQuery.empty;
-      console.log(`[Auth API] Username ${username} taken: ${isTaken}`);
-      return res.json({ available: !isTaken });
+      const taken = await isUsernameTaken(adminDb, cleanUsername);
+      return res.json({ available: !taken });
     } catch (e) {
-      console.error(`[Auth API] /check-username Error:`, e);
+      console.error("[Auth API] /check-username Error:", e);
       return res.status(500).json({ error: "Server error" });
     }
   });
 
   app.post("/api/auth/request-otp", async (req, res): Promise<any> => {
     try {
-      const { email, isSignup } = req.body;
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      const { email, isSignup, username, password, confirmPassword } = req.body;
+      const cleanEmail = String(email || "").toLowerCase().trim();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return res.status(400).json({ error: "Invalid email address provided." });
       }
 
@@ -491,94 +1002,97 @@ async function startServer() {
         return res.status(500).json({ error: "Firebase Admin is not configured." });
       }
       const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
 
-      const { password } = req.body;
       if (isSignup) {
-         const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
-         if (!existingEmail.empty) {
-            return res.status(400).json({ error: "ALREADY_REGISTERED", message: "You already have an account! Please sign in from here." });
-         }
-         
-         try {
-            const adminAuth = getAuth(firebaseAdminApp);
-            await adminAuth.getUserByEmail(email);
-            // If we get here, user exists in Auth but not Firestore
-            return res.status(400).json({ error: "ALREADY_REGISTERED", message: "You already have an account! Please sign in from here." });
-         } catch (e: any) {
-            if (e.code !== 'auth/user-not-found') {
-               console.error("Auth check error:", e);
-            }
-         }
+        if (!username || !password || !confirmPassword) {
+          return res.status(400).json({ error: "Username, email, password, and confirm password are required." });
+        }
+
+        const cleanUsername = String(username).toLowerCase().trim();
+        if (!/^[a-z0-9_.]{3,20}$/.test(cleanUsername)) {
+          return res.status(400).json({ error: "Username must be 3-20 characters (a-z, 0-9, _, .)" });
+        }
+
+        const { isSafeWord } = await import("./src/lib/moderation.js");
+        if (!isSafeWord(cleanUsername)) {
+          return res.status(400).json({ error: "USERNAME_TAKEN", message: "This username is unavailable." });
+        }
+
+        if (password !== confirmPassword) {
+          return res.status(400).json({ error: "Password and confirm password do not match." });
+        }
+
+        const pwCheck = validateStrongPassword(password);
+        if (!pwCheck.valid) {
+          return res.status(400).json({ error: pwCheck.error });
+        }
+
+        if (await isEmailAlreadyRegistered(adminDb, adminAuth, cleanEmail)) {
+          return res.status(400).json({ error: "ALREADY_REGISTERED", message: "You already have an account! Please sign in from here." });
+        }
+
+        if (await isUsernameTaken(adminDb, cleanUsername)) {
+          return res.status(400).json({ error: "USERNAME_TAKEN", message: "This username is already taken. Please choose another username." });
+        }
       }
 
-      // 0. Daily Limit check
       const currentDate = new Date().toDateString();
       if (currentDate !== lastOtpResetDate) {
         dailyOtpCount = 0;
         lastOtpResetDate = currentDate;
       }
       if (dailyOtpCount >= 300) {
-        return res.status(429).json({ error: "login time out" });
+        return res.status(429).json({ error: "Daily OTP limit reached. Please try again later." });
       }
 
       const now = Date.now();
-
-      // IP Rate Limiting (Prevent IP-based spam)
-      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
-      const lastIpRequest = ipRateLimit.get(String(ip));
-      if (lastIpRequest && now - lastIpRequest < 30000) { // 30 seconds limit per IP
-        return res.status(429).json({ error: "Too many OTP requests from this connection. Please wait 30 seconds." });
+      const ip = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
+      const recentOtpReqs = (otpIpTimestamps.get("otp_" + ip) || []).filter(ts => now - ts < 60000);
+      if (recentOtpReqs.length >= 15) {
+        return res.status(429).json({ error: "Too many OTP requests from this connection. Please wait a minute and try again." });
       }
-      ipRateLimit.set(String(ip), now);
+      recentOtpReqs.push(now);
+      otpIpTimestamps.set("otp_" + ip, recentOtpReqs);
 
-      // 1. Rate Limiting (Prevent spam, limit to 1 request per 60 seconds)
-      const lastRequest = otpRateLimit.get(email);
+      const lastRequest = otpRateLimit.get(cleanEmail);
       if (lastRequest && now - lastRequest < 60000) {
-        return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
+        const waitSec = Math.ceil((60000 - (now - lastRequest)) / 1000);
+        return res.status(429).json({ error: `Please wait ${waitSec} seconds before requesting another OTP.` });
       }
-      otpRateLimit.set(email, now);
+      otpRateLimit.set(cleanEmail, now);
 
-      // 2. Generate 6-digit secure OTP
       const otp = crypto.randomInt(100000, 999999).toString();
-      const expiresAt = new Date(now + 10 * 60 * 1000); // 10 minutes expiry
+      const expiresAt = new Date(now + 10 * 60 * 1000);
 
-      // 3. Store OTP in Firestore 'otps' collection securely
-      await adminDb.collection("otps").doc(email).set({
+      await adminDb.collection("otps").doc(cleanEmail).set({
         otp,
         expiresAt,
-        attempts: 0
+        attempts: 0,
+        purpose: isSignup ? "signup_verify" : "generic",
+        createdAt: FieldValue.serverTimestamp()
       });
-
-      // 4. Send OTP via Brevo API
-      // Ensure all invisible unicode characters (like LRM U+200E) that might be accidentally copied are completely stripped.
-      const stripUnicode = (str: string | undefined) => {
-        if (!str) return "";
-        return str.replace(/[^\x20-\x7E]/g, "").trim();
-      };
 
       const brevoApiKey = stripUnicode(process.env.BREVO_API_KEY);
       const fromEmail = stripUnicode(process.env.FROM_EMAIL);
       const fromName = stripUnicode(process.env.FROM_NAME) || "Sumora";
       const subject = "Your Sumora Verification Code";
       const htmlContent = `
-            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-              <h2>Welcome to Sumora</h2>
-              <p>Your verification code is:</p>
-              <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
-              <p>This code will expire in 10 minutes.</p>
-              <p>If you did not request this code, please ignore this email.</p>
-            </div>
-          `;
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h2>Welcome to Sumora</h2>
+          <p>Your email verification code is:</p>
+          <h1 style="font-size: 36px; letter-spacing: 4px; color: #7c3aed; background: #f5f3ff; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
+          <p>This code is valid for 10 minutes and can only be used once.</p>
+          <p>If you did not request this code, please ignore this email.</p>
+        </div>
+      `;
 
       if (!brevoApiKey || !fromEmail) {
-        console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
-        return res.json({ success: true, message: "OTP processed (check server logs in dev mode)." });
+        otpRateLimit.delete(cleanEmail);
+        return res.status(503).json({ error: "Email delivery service is not configured." });
       }
 
-      console.log(`[OTP Request] Sending fetch request to api.brevo.com...`);
-      
       dailyOtpCount++;
-      console.log(`[OTP] Daily OTP count is now ${dailyOtpCount}/300`);
       const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: {
@@ -588,46 +1102,44 @@ async function startServer() {
         },
         body: JSON.stringify({
           sender: { name: fromName, email: fromEmail },
-          to: [{ email }],
-          subject: subject,
-          htmlContent: htmlContent
+          to: [{ email: cleanEmail }],
+          subject,
+          htmlContent
         })
       });
 
-      console.log(`[OTP Request] Brevo API Response Status: ${emailResponse.status} ${emailResponse.statusText}`);
-
       if (!emailResponse.ok) {
         const errData = await emailResponse.text();
-        console.error(`[Brevo API Error] Status: ${emailResponse.status}, Response: ${errData}`);
-        otpRateLimit.delete(email);
-        
-        let errorMessage = "Failed to send OTP email.";
-        if ([400, 401, 403, 429].includes(emailResponse.status)) {
-          errorMessage = `Brevo API Error (${emailResponse.status})`;
+        console.error(`[Brevo API Error] Status: ${emailResponse.status}`);
+        otpRateLimit.delete(cleanEmail);
+
+        if (process.env.NODE_ENV !== "production" && (emailResponse.status === 401 || emailResponse.status === 403)) {
+          return res.json({
+            success: true,
+            message: "Brevo authentication restriction in preview.",
+            devOtp: otp,
+            isDev: true
+          });
         }
-        
-        return res.status(emailResponse.status >= 400 ? emailResponse.status : 500).json({ error: errorMessage, details: errData, status: emailResponse.status });
+
+        return res.status(502).json({ error: "Failed to send verification OTP email.", status: emailResponse.status, details: process.env.NODE_ENV !== "production" ? errData : undefined });
       }
 
-      const responseData = await emailResponse.text();
-      console.log(`[Auth API] OTP successfully sent to ${email} via Brevo. Brevo Response: ${responseData}`);
+      console.log(`[Auth API] Verification OTP dispatched to ${cleanEmail}`);
       return res.json({ success: true, message: "OTP sent successfully to your email." });
-
     } catch (err: any) {
-      console.error("[OTP Request Error] Fatal Exception in /api/auth/request-otp:", err);
-      // Send the stack trace or message back for debugging in Production UI
-      return res.status(500).json({ 
-        error: `Exception during OTP request: ${err?.message || String(err)}`, 
-        details: err?.message || String(err),
-        stack: err?.stack || "No stack trace"
-      });
+      console.error("[OTP Request Error]:", err?.message);
+      return res.status(500).json({ error: "Unable to send OTP at the moment. Please try again." });
     }
   });
 
-  app.post("/api/auth/verify-otp", async (req, res): Promise<any> => {
+  app.post("/api/auth/verify-otp", createRateLimiter("verify_otp", 15, 60000, "Too many OTP verification attempts. Please wait a minute."), async (req, res): Promise<any> => {
     try {
-      const { email, otp, isSignup, username, password } = req.body;
-      if (!email || !otp) {
+      const { email, otp, isSignup, username, password, confirmPassword } = req.body;
+      const cleanEmail = String(email || "").toLowerCase().trim();
+      const cleanOtp = String(otp || "").trim();
+
+      if (!cleanEmail || !cleanOtp) {
         return res.status(400).json({ error: "Email and OTP are required." });
       }
 
@@ -637,376 +1149,449 @@ async function startServer() {
 
       const adminDb = getFirestore(firebaseAdminApp);
       const adminAuth = getAuth(firebaseAdminApp);
-      const otpRef = adminDb.collection("otps").doc(email);
-      
-      try {
-        await adminDb.runTransaction(async (transaction) => {
-          const otpDoc = await transaction.get(otpRef);
-          if (!otpDoc.exists) {
-            throw new Error("NO_OTP");
-          }
-          const otpData = otpDoc.data()!;
-          const now = Date.now();
-          if (otpData.expiresAt.toMillis() < now) {
-            transaction.delete(otpRef);
-            throw new Error("EXPIRED");
-          }
-          if (otpData.attempts >= 5) {
-            transaction.delete(otpRef);
-            throw new Error("TOO_MANY_ATTEMPTS");
-          }
-          if (otpData.otp !== otp) {
-            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
-            throw new Error("INVALID_OTP");
-          }
-          // On successful verification, delete the OTP document inside the transaction
-          transaction.delete(otpRef);
-        });
-      } catch (e: any) {
-        if (e.message === "NO_OTP") {
-          return res.status(400).json({ error: "No pending OTP found for this email. Please request a new one." });
-        }
-        if (e.message === "EXPIRED") {
-          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
-        }
-        if (e.message === "TOO_MANY_ATTEMPTS") {
-          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
-        }
-        if (e.message === "INVALID_OTP") {
-          return res.status(400).json({ error: "Invalid OTP. Please try again." });
-        }
-        throw e;
-      }
 
-      let uid;
       if (isSignup) {
-        if (!username || !password) {
-           return res.status(400).json({ error: "Username and password are required for signup." });
+        const cleanUsername = String(username || "").toLowerCase().trim();
+        if (!cleanUsername || !password) {
+          return res.status(400).json({ error: "Username and password are required for signup." });
         }
-        
-        const existingEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
-        if (!existingEmail.empty) {
-           return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+        if (confirmPassword !== undefined && password !== confirmPassword) {
+          return res.status(400).json({ error: "Password and confirm password do not match." });
         }
-
-        // Check if Firebase Auth has the email
-        try {
-           await adminAuth.getUserByEmail(email);
-           return res.status(400).json({ error: "This email is already registered. Please log in instead." });
-        } catch (e: any) {
-           if (e.code !== 'auth/user-not-found') throw e;
+        if (!/^[a-z0-9_.]{3,20}$/.test(cleanUsername)) {
+          return res.status(400).json({ error: "Username must be 3-20 characters (a-z, 0-9, _, .)" });
         }
-
-        const usernameRef = adminDb.collection("usernames").doc(username);
-        
-        // Check outside transaction for fast fail
-        const usernameSnap = await usernameRef.get();
-        if (usernameSnap.exists) {
-           return res.status(400).json({ error: "Username already taken." });
+        const { isSafeWord } = await import("./src/lib/moderation.js");
+        if (!isSafeWord(cleanUsername)) {
+          return res.status(400).json({ error: "This username is unavailable." });
         }
-
-        const newUser = await adminAuth.createUser({ email, password });
-        uid = newUser.uid;
-          
-        try {
-          const salt = await bcrypt.genSalt(10);
-          const passwordHash = await bcrypt.hash(password, salt);
-
-          await adminDb.runTransaction(async (t) => {
-            const usernameDoc = await t.get(usernameRef);
-            if (usernameDoc.exists) {
-               throw new Error("USERNAME_TAKEN");
-            }
-            
-            const userRef = adminDb.collection("users").doc(uid);
-            
-            t.set(usernameRef, { uid });
-            t.set(userRef, {
-              uid,
-              username,
-              email,
-              passwordHash,
-              emailVerified: true,
-              displayName: username,
-              photoURL: "",
-              bio: "",
-              createdAt: FieldValue.serverTimestamp(),
-              updatedAt: FieldValue.serverTimestamp(),
-              lastLoginAt: FieldValue.serverTimestamp(),
-              accountStatus: "active",
-              hasSetCustomUsername: true,
-              fcmToken: null,
-              fcmTokenUpdatedAt: null,
-              loginProvider: "password",
-              appVersion: req.body.appVersion || "unknown",
-              platform: req.body.platform || "web"
-            });
-          });
-        } catch (txnErr: any) {
-           // Rollback Auth User if username reservation fails
-           await adminAuth.deleteUser(uid);
-           return res.status(400).json({ error: "Username already taken." });
+        const pwCheck = validateStrongPassword(password);
+        if (!pwCheck.valid) {
+          return res.status(400).json({ error: pwCheck.error });
         }
       } else {
         return res.status(400).json({ error: "Invalid flow." });
       }
 
-      // Create Custom Token for Frontend
+      const otpRef = adminDb.collection("otps").doc(cleanEmail);
+      const otpOutcome = await adminDb.runTransaction(async (transaction) => {
+        const otpDoc = await transaction.get(otpRef);
+        if (!otpDoc.exists) {
+          return { status: "NO_OTP" as const };
+        }
+        const otpData = otpDoc.data()!;
+        const now = Date.now();
+        if (otpData.expiresAt.toMillis() < now) {
+          transaction.delete(otpRef);
+          return { status: "EXPIRED" as const };
+        }
+        if ((otpData.attempts || 0) >= 5) {
+          transaction.delete(otpRef);
+          return { status: "TOO_MANY_ATTEMPTS" as const };
+        }
+        if (otpData.otp !== cleanOtp) {
+          const nextAttempts = (otpData.attempts || 0) + 1;
+          if (nextAttempts >= 5) {
+            transaction.delete(otpRef);
+            return { status: "TOO_MANY_ATTEMPTS" as const };
+          }
+          transaction.update(otpRef, { attempts: nextAttempts });
+          return { status: "INVALID_OTP" as const, remaining: 5 - nextAttempts };
+        }
+        transaction.delete(otpRef);
+        return { status: "OK" as const };
+      });
+
+      if (otpOutcome.status === "NO_OTP") {
+        return res.status(400).json({ error: "No pending OTP found for this email. Please request a new one." });
+      }
+      if (otpOutcome.status === "EXPIRED") {
+        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+      }
+      if (otpOutcome.status === "TOO_MANY_ATTEMPTS") {
+        return res.status(429).json({ error: "Too many failed OTP attempts. Please request a new OTP." });
+      }
+      if (otpOutcome.status === "INVALID_OTP") {
+        return res.status(400).json({ error: `Invalid OTP. ${otpOutcome.remaining} attempt(s) remaining.` });
+      }
+
+      const cleanUsername = String(username).toLowerCase().trim();
+
+      if (await isEmailAlreadyRegistered(adminDb, adminAuth, cleanEmail)) {
+        return res.status(400).json({ error: "This email is already registered. Please log in instead." });
+      }
+
+      if (await isUsernameTaken(adminDb, cleanUsername)) {
+        return res.status(400).json({ error: "Username already taken. Please choose another username." });
+      }
+
+      const newUser = await adminAuth.createUser({
+        email: cleanEmail,
+        password,
+        emailVerified: true,
+        displayName: cleanUsername
+      });
+      const uid = newUser.uid;
+
+      try {
+        const salt = await bcrypt.genSalt(10);
+        const passwordHash = await bcrypt.hash(password, salt);
+
+        const usernameRef = adminDb.collection("usernames").doc(cleanUsername);
+        const userRef = adminDb.collection("users").doc(uid);
+
+        const txnResult = await adminDb.runTransaction(async (t) => {
+          const usernameDoc = await t.get(usernameRef);
+          if (usernameDoc.exists) {
+            return { ok: false, reason: "USERNAME_TAKEN" };
+          }
+
+          t.set(usernameRef, {
+            uid,
+            username: cleanUsername,
+            claimedAt: FieldValue.serverTimestamp(),
+            permanentlyReserved: true,
+            status: "active"
+          });
+          t.set(userRef, {
+            uid,
+            username: cleanUsername,
+            usernameLowercase: cleanUsername,
+            email: cleanEmail,
+            emailLowercase: cleanEmail,
+            passwordHash,
+            emailVerified: true,
+            displayName: cleanUsername,
+            photoURL: "",
+            bio: "",
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            lastLoginAt: FieldValue.serverTimestamp(),
+            passwordUpdatedAt: FieldValue.serverTimestamp(),
+            accountStatus: "active",
+            hasSetCustomUsername: true,
+            fcmToken: null,
+            fcmTokenUpdatedAt: null,
+            loginProvider: "password",
+            appVersion: req.body.appVersion || "unknown",
+            platform: req.body.platform || "web"
+          });
+          return { ok: true };
+        });
+
+        if (!txnResult.ok) {
+          await adminAuth.deleteUser(uid);
+          return res.status(400).json({ error: "Username already taken." });
+        }
+      } catch (txnErr: any) {
+        await adminAuth.deleteUser(uid).catch(() => {});
+        throw txnErr;
+      }
+
       const customToken = await adminAuth.createCustomToken(uid);
-
-      // Clean up OTP rate limits (verified)
-      otpRateLimit.delete(email);
-
-      return res.json({ success: true, customToken });
+      otpRateLimit.delete(cleanEmail);
+      return res.json({ success: true, customToken, uid, username: cleanUsername });
     } catch (err: any) {
-      console.error("[OTP Verify Error]", err);
+      console.error("[OTP Verify Error]:", err?.message);
       return res.status(500).json({ error: "Internal server error while verifying OTP." });
     }
   });
 
   app.post("/api/auth/login", async (req, res): Promise<any> => {
     try {
-      console.log(`[Login] Request received`);
       const { identifier, password } = req.body;
-      if (!identifier || !password) {
-        console.log(`[Login] Missing identifier or password`);
+      const cleanIdentifier = String(identifier || "").trim();
+      if (!cleanIdentifier || !password) {
         return res.status(400).json({ error: "Email/Username and password are required." });
       }
 
-      const loginKey = String(identifier).toLowerCase().trim();
+      const loginKey = cleanIdentifier.toLowerCase();
+      const ip = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
 
-      // Check account lockout
+      // Account Lockout check (5 consecutive failed attempts -> 15-minute lock)
       const failedData = failedLoginAttempts.get(loginKey);
       if (failedData && failedData.lockoutUntil > Date.now()) {
         const remainingMinutes = Math.ceil((failedData.lockoutUntil - Date.now()) / 60000);
-        return res.status(429).json({ error: `Too many failed login attempts. Account is locked. Please try again after ${remainingMinutes} minutes.` });
+        return res.status(429).json({
+          error: `Too many failed login attempts. Please try again after ${remainingMinutes} minute(s).`
+        });
       }
 
-      // IP Rate Limit for Login requests
-      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
-      const lastIpLogin = ipRateLimit.get("login_" + String(ip));
-      if (lastIpLogin && Date.now() - lastIpLogin < 2000) { // 2 seconds limit per IP
-        return res.status(429).json({ error: "Please wait 2 seconds between login requests." });
+      // Sliding window IP rate limit (max 30 requests per 60 seconds)
+      const now = Date.now();
+      const recentIpReqs = (loginIpTimestamps.get(ip) || []).filter(ts => now - ts < 60000);
+      if (recentIpReqs.length >= 30) {
+        return res.status(429).json({ error: "Too many login requests. Please wait a minute and try again." });
       }
-      ipRateLimit.set("login_" + String(ip), Date.now());
-
-      console.log(`[Login] Attempting login for identifier: ${identifier}`);
+      recentIpReqs.push(now);
+      loginIpTimestamps.set(ip, recentIpReqs);
 
       if (!firebaseAdminApp) {
-        console.log(`[Login] Firebase Admin not configured`);
         return res.status(500).json({ error: "Firebase Admin is not configured." });
       }
 
       const adminDb = getFirestore(firebaseAdminApp);
       const adminAuth = getAuth(firebaseAdminApp);
-      
-      let userDocSnap;
-      let uid;
 
       const incrementFailedAttempts = () => {
         const currentFailed = failedLoginAttempts.get(loginKey) || { count: 0, lockoutUntil: 0 };
         const newCount = currentFailed.count + 1;
         let lockoutUntil = 0;
         if (newCount >= 5) {
-          lockoutUntil = Date.now() + 15 * 60 * 1000; // 15 minutes lockout
+          lockoutUntil = Date.now() + 15 * 60 * 1000;
         }
         failedLoginAttempts.set(loginKey, { count: newCount, lockoutUntil });
         return { count: newCount, locked: newCount >= 5 };
       };
 
-      if (identifier.includes("@")) {
-        console.log(`[Login] Searching by email: ${identifier}`);
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
-        if (usersByEmail.empty) {
-          console.log(`[Login] No account found with email: ${identifier}`);
-          incrementFailedAttempts();
-          return res.status(404).json({ error: "No account found with this email" });
-        }
-        userDocSnap = usersByEmail.docs[0];
-      } else {
-        console.log(`[Login] Searching by username: ${identifier.toLowerCase()}`);
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (usersByUsername.empty) {
-          console.log(`[Login] No account found with username: ${identifier.toLowerCase()}`);
-          incrementFailedAttempts();
-          return res.status(404).json({ error: "No username found" });
-        }
-        userDocSnap = usersByUsername.docs[0];
-      }
-
+      const userDocSnap = await findUserDoc(adminDb, cleanIdentifier, false);
       if (!userDocSnap) {
-        console.log(`[Login] userDocSnap is null`);
-        incrementFailedAttempts();
-        return res.status(404).json({ error: "User not found." });
+        const resFail = incrementFailedAttempts();
+        if (resFail.locked) {
+          return res.status(429).json({ error: "Too many failed login attempts. Locked for 15 minutes." });
+        }
+        return res.status(401).json({ error: "Invalid username/email or password." });
       }
 
       const userData = userDocSnap.data();
-      uid = userData.uid;
-      console.log(`[Login] User found in users collection with UID: ${uid}`);
+      const uid = userData.uid;
+
+      if (userData.accountStatus === "deleted") {
+        return res.status(403).json({ error: "This account has been deleted." });
+      }
+      if (userData.accountStatus === "deactivated") {
+        return res.status(403).json({ error: "This account has been deactivated." });
+      }
+      if (userData.emailVerified === false) {
+        return res.status(403).json({ error: "Please verify your email address before logging in." });
+      }
 
       if (!userData.passwordHash) {
-         console.log(`[Login] No passwordHash in user document for UID: ${uid}`);
-         incrementFailedAttempts();
-         return res.status(401).json({ error: "Incorrect password." });
+        const resFail = incrementFailedAttempts();
+        if (resFail.locked) {
+          return res.status(429).json({ error: "Too many failed login attempts. Locked for 15 minutes." });
+        }
+        return res.status(401).json({ error: "Invalid username/email or password." });
       }
 
       const isMatch = await bcrypt.compare(password, userData.passwordHash);
       if (!isMatch) {
-         console.log(`[Login] Password mismatch for UID: ${uid}`);
-         const result = incrementFailedAttempts();
-         if (result.locked) {
-           return res.status(429).json({ error: "Too many failed login attempts. This account has been locked for 15 minutes." });
-         }
-         return res.status(401).json({ error: "Incorrect password." });
+        const resFail = incrementFailedAttempts();
+        if (resFail.locked) {
+          return res.status(429).json({ error: "Too many failed login attempts. Locked for 15 minutes." });
+        }
+        return res.status(401).json({ error: "Invalid username/email or password." });
       }
 
-      // Successful login - clear failed attempts tracking
       failedLoginAttempts.delete(loginKey);
 
-      console.log(`[Login] Login Success`);
-      console.log(`[Login] Password Verified`);
-      console.log(`[Admin] UID = ${uid}`);
-      console.log(`[Admin] Reading admins/${uid}`);
-      
+      // Strict Admin check (ONLY harivant77@gmail.com can hold Admin privileges)
+      const DESIGNATED_ADMIN_EMAIL = "harivant77@gmail.com";
+      const emailLower = String(userData?.email || "").toLowerCase().trim();
       const adminDocRef = adminDb.collection("admins").doc(uid);
       const adminDocSnap = await adminDocRef.get();
-      
-      console.log(`[Admin] Document Exists = ${adminDocSnap.exists}`);
-      
       let isAdmin = false;
       let isSuperAdmin = false;
-      
-      if (adminDocSnap.exists) {
-        const adminData = adminDocSnap.data();
-        console.log(`[Admin] Document Data =`, adminData);
-        console.log(`[Admin] role = ${adminData?.role}`);
-        console.log(`[Admin] isActive = ${adminData?.isActive}`);
-        console.log(`[Admin] isSuperAdmin = ${adminData?.isSuperAdmin}`);
-        
-        if (adminData?.role === "admin" && adminData?.isActive === true) {
-           isAdmin = true;
-           isSuperAdmin = adminData?.isSuperAdmin === true;
-           console.log(`[Admin] Access Granted`);
-         } else {
-           console.log(`[Admin] Access Denied`);
-         }
-      } else {
-        console.log(`[Admin] Access Denied`);
-        // Auto-grant for specific emails
-        const emailLower = userData?.email?.toLowerCase() || "";
-        if (emailLower === "joshihimanshu8469@gmail.com" || emailLower === "harivant77@gmail.com") {
-          console.log(`[Admin] Auto-granting admin to login user: ${emailLower}`);
+
+      if (emailLower === DESIGNATED_ADMIN_EMAIL && userData?.emailVerified !== false) {
+        if (!adminDocSnap.exists || adminDocSnap.data()?.isActive !== true || adminDocSnap.data()?.role !== "admin") {
           await adminDocRef.set({
             role: "admin",
             isActive: true,
             isSuperAdmin: true,
-            email: emailLower,
-            createdAt: new Date().toISOString()
-          });
-          isAdmin = true;
-          isSuperAdmin = true;
+            email: DESIGNATED_ADMIN_EMAIL,
+            updatedAt: FieldValue.serverTimestamp(),
+            createdAt: adminDocSnap.exists ? (adminDocSnap.data()?.createdAt || new Date().toISOString()) : new Date().toISOString()
+          }, { merge: true });
         }
+        isAdmin = true;
+        isSuperAdmin = true;
+      } else if (adminDocSnap.exists) {
+        // Demote any non-designated user back to normal user
+        await adminDocRef.delete().catch(() => {});
       }
 
-      await adminDb.collection("users").doc(uid).update({
-         lastLoginAt: FieldValue.serverTimestamp()
-      });
+      const updateFields: Record<string, any> = {
+        lastLoginAt: FieldValue.serverTimestamp(),
+        accountStatus: userData.accountStatus || "active"
+      };
+      if (!userData.usernameLowercase && userData.username) {
+        updateFields.usernameLowercase = String(userData.username).toLowerCase().trim();
+      }
+      if (!userData.emailLowercase && userData.email) {
+        updateFields.emailLowercase = String(userData.email).toLowerCase().trim();
+      }
+
+      await adminDb.collection("users").doc(uid).update(updateFields);
 
       const customToken = await adminAuth.createCustomToken(uid);
       return res.json({ success: true, customToken, isAdmin, isSuperAdmin });
     } catch (err: any) {
-      console.error("[Login Error] Stack Trace:\n", err.stack || err);
-      return res.status(500).json({ error: err.stack || err.message || "Internal server error during login." });
+      console.error("[Login Error]:", err?.message);
+      return res.status(500).json({ error: "Internal server error during login." });
+    }
+  });
+
+  app.post("/api/auth/verify-session", createRateLimiter("verify_session", 60, 60000, "Too many session verification requests."), async (req, res): Promise<any> => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized: Missing token." });
+      }
+      const idToken = authHeader.split("Bearer ")[1]?.trim();
+      if (!idToken || !firebaseAdminApp) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const adminAuth = getAuth(firebaseAdminApp);
+      const adminDb = getFirestore(firebaseAdminApp);
+
+      let decodedToken;
+      try {
+        decodedToken = await adminAuth.verifyIdToken(idToken, true);
+      } catch {
+        return res.status(401).json({ error: "Session expired or revoked." });
+      }
+
+      const uid = decodedToken.uid;
+      const userSnap = await adminDb.collection("users").doc(uid).get();
+      if (!userSnap.exists) {
+        return res.status(401).json({ error: "Account not found." });
+      }
+
+      const userData = userSnap.data()!;
+      if (userData.accountStatus === "deleted" || userData.accountStatus === "deactivated") {
+        return res.status(403).json({ error: "Account is inactive." });
+      }
+
+      const emailVerified = userData.emailVerified === true || decodedToken.email_verified === true;
+      if (!emailVerified) {
+        return res.status(403).json({ error: "Email verification required." });
+      }
+
+      const DESIGNATED_ADMIN_EMAIL = "harivant77@gmail.com";
+      const emailLower = String(decodedToken.email || userData.email || "").toLowerCase().trim();
+      const adminDocRef = adminDb.collection("admins").doc(uid);
+      const adminDocSnap = await adminDocRef.get();
+
+      let isAdmin = false;
+      let isSuperAdmin = false;
+      if (emailLower === DESIGNATED_ADMIN_EMAIL && decodedToken.email_verified === true) {
+        if (!adminDocSnap.exists || adminDocSnap.data()?.isActive !== true || adminDocSnap.data()?.role !== "admin") {
+          await adminDocRef.set({
+            role: "admin",
+            isActive: true,
+            isSuperAdmin: true,
+            email: DESIGNATED_ADMIN_EMAIL,
+            updatedAt: FieldValue.serverTimestamp(),
+            createdAt: adminDocSnap.exists ? (adminDocSnap.data()?.createdAt || new Date().toISOString()) : new Date().toISOString()
+          }, { merge: true });
+        }
+        isAdmin = true;
+        isSuperAdmin = true;
+      } else if (adminDocSnap.exists) {
+        await adminDocRef.delete().catch(() => {});
+      }
+
+      return res.json({
+        success: true,
+        uid,
+        email: emailLower,
+        username: userData.username || "",
+        displayName: userData.displayName || userData.username || "",
+        photoURL: userData.photoURL || "",
+        isAdmin,
+        isSuperAdmin
+      });
+    } catch (err: any) {
+      console.error("[Verify Session Error]:", err?.message);
+      return res.status(500).json({ error: "Failed to verify session." });
     }
   });
 
   app.post("/api/auth/forgot-password/request", async (req, res): Promise<any> => {
     try {
-      const { identifier } = req.body;
-      if (!identifier) {
-        return res.status(400).json({ error: "Email or username is required." });
+      const cleanEmail = String(req.body?.email || req.body?.identifier || "").toLowerCase().trim();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: "कृपया सही रजिस्टर्ड ईमेल दर्ज करें। (Please enter a valid registered email address.)" });
       }
 
       if (!firebaseAdminApp) {
         return res.status(500).json({ error: "Firebase Admin is not configured." });
       }
 
-      const adminDb = getFirestore(firebaseAdminApp);
-      
-      let userDocSnap;
-      if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
-        if (usersByEmail.empty) {
-          return res.status(404).json({ error: "यह ईमेल आईडी डेटाबेस में रजिस्टर्ड नहीं है। (This email address is not registered in our database.)" });
-        }
-        userDocSnap = usersByEmail.docs[0];
-      } else {
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (usersByUsername.empty) {
-           return res.status(404).json({ error: "यह यूज़रनेम डेटाबेस में रजिस्टर्ड नहीं है। (This username is not registered in our database.)" });
-        }
-        userDocSnap = usersByUsername.docs[0];
-      }
-
-      if (!userDocSnap) {
-        return res.status(404).json({ error: "यूज़र नहीं मिला। (User not found.)" });
-      }
-
-      const email = userDocSnap.data().email;
-      const targetUid = userDocSnap.data().uid;
-
-      // Rate Limiting
       const now = Date.now();
-
-      // IP Rate Limiting (Prevent IP-based spam)
-      const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
-      const lastIpRequest = ipRateLimit.get(String(ip));
-      if (lastIpRequest && now - lastIpRequest < 30000) { // 30 seconds limit per IP
-        return res.status(429).json({ error: "Too many OTP requests from this connection. Please wait 30 seconds." });
+      const ip = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
+      const recentFpReqs = (otpIpTimestamps.get("fp_" + ip) || []).filter(ts => now - ts < 60000);
+      if (recentFpReqs.length >= 15) {
+        return res.status(429).json({ error: "Too many password reset requests. Please wait a minute and try again." });
       }
-      ipRateLimit.set(String(ip), now);
+      recentFpReqs.push(now);
+      otpIpTimestamps.set("fp_" + ip, recentFpReqs);
 
-      const lastRequest = otpRateLimit.get(email);
+      const adminDb = getFirestore(firebaseAdminApp);
+      const userDocSnap = await findUserDoc(adminDb, cleanEmail, true);
+
+      // Strictly send OTP ONLY if an active account already exists for this email
+      if (!userDocSnap) {
+        return res.status(404).json({
+          error: "इस ईमेल आईडी से कोई अकाउंट रजिस्टर्ड नहीं है। कृपया पहले नया अकाउंट बनाएं। (No account found with this email address.)"
+        });
+      }
+
+      const userData = userDocSnap.data();
+      if (userData.accountStatus === "deleted" || userData.accountStatus === "deactivated") {
+        return res.status(403).json({
+          error: "यह अकाउंट डिलीट या निष्क्रिय हो चुका है। (This account has been deleted or deactivated.)"
+        });
+      }
+      if (userData.emailVerified === false) {
+        return res.status(403).json({
+          error: "यह ईमेल अभी सत्यापित नहीं है। कृपया पहले साइन-अप ईमेल सत्यापन पूरा करें।"
+        });
+      }
+
+      const lastRequest = otpRateLimit.get("fp_" + cleanEmail);
       if (lastRequest && now - lastRequest < 60000) {
-        return res.status(429).json({ error: "Please wait 60 seconds before requesting another OTP." });
+        const waitSec = Math.ceil((60000 - (now - lastRequest)) / 1000);
+        return res.status(429).json({ error: `Please wait ${waitSec} seconds before requesting another OTP.` });
       }
-      otpRateLimit.set(email, now);
+      otpRateLimit.set("fp_" + cleanEmail, now);
 
-      // Generate OTP
+      const targetUid = userData.uid;
       const otp = crypto.randomInt(100000, 999999).toString();
       const expiresAt = new Date(now + 10 * 60 * 1000);
 
-      await adminDb.collection("otps").doc(email).set({
+      await adminDb.collection("otps").doc(cleanEmail).set({
         otp,
         expiresAt,
         attempts: 0,
-        targetUid // Save which account is being recovered
+        targetUid,
+        purpose: "password_reset",
+        createdAt: FieldValue.serverTimestamp()
       });
-
-      const stripUnicode = (str: string | undefined) => {
-        if (!str) return "";
-        return str.replace(/[^\x20-\x7E]/g, "").trim();
-      };
 
       const brevoApiKey = stripUnicode(process.env.BREVO_API_KEY);
       const fromEmail = stripUnicode(process.env.FROM_EMAIL);
       const fromName = stripUnicode(process.env.FROM_NAME) || "Sumora";
-      const subject = "Sumora Account Login";
+      const subject = "Sumora Password Reset Code";
       const htmlContent = `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-          <h2>Sumora Account Access</h2>
-          <p>Your one-time login code is:</p>
-          <h1 style="font-size: 36px; letter-spacing: 4px; color: #1a73e8; background: #f0f4f8; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
-          <p>This code will expire in 10 minutes.</p>
-          <p>If you did not request this code, please ignore this email.</p>
+          <h2>Reset Your Sumora Password</h2>
+          <p>Use the verification code below to reset your password:</p>
+          <h1 style="font-size: 36px; letter-spacing: 4px; color: #7c3aed; background: #f5f3ff; padding: 15px; text-align: center; border-radius: 8px;">${otp}</h1>
+          <p>This code is valid for 10 minutes and can be used only once.</p>
+          <p>If you did not request a password reset, your account remains safe and you can ignore this email.</p>
         </div>
       `;
 
       if (!brevoApiKey || !fromEmail) {
-        console.warn("BREVO_API_KEY or FROM_EMAIL is not set. OTP is generated but email will NOT be sent. Returning success for dev purposes. OTP is:", otp);
-        return res.json({ success: true, message: "OTP processed (check server logs in dev mode)." });
+        otpRateLimit.delete("fp_" + cleanEmail);
+        await adminDb.collection("otps").doc(cleanEmail).delete().catch(() => {});
+        return res.status(503).json({ error: "Email delivery service is not configured." });
       }
 
+      dailyOtpCount++;
       const emailResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: {
@@ -1016,132 +1601,30 @@ async function startServer() {
         },
         body: JSON.stringify({
           sender: { name: fromName, email: fromEmail },
-          to: [{ email }],
-          subject: subject,
-          htmlContent: htmlContent
+          to: [{ email: cleanEmail }],
+          subject,
+          htmlContent
         })
       });
 
       if (!emailResponse.ok) {
-        const errData = await emailResponse.text();
-        console.error(`[Brevo API Error] Status: ${emailResponse.status}, Response: ${errData}`);
-        otpRateLimit.delete(email);
-        return res.status(500).json({ error: "Failed to send OTP email." });
+        otpRateLimit.delete("fp_" + cleanEmail);
+        await adminDb.collection("otps").doc(cleanEmail).delete().catch(() => {});
+        return res.status(502).json({ error: "Failed to send verification OTP email." });
       }
 
-      return res.json({ success: true, message: "Login code sent to your registered email address.", emailHint: email.replace(/(.{2})(.*)(?=@)/, (gp1, gp2, gp3) => {
-        return gp2 + gp3.replace(/./g, '*');
-      }) });
-
+      console.log(`[Auth API] Password reset OTP dispatched to ${cleanEmail}`);
+      return res.json({ success: true, message: "Password reset OTP sent to your registered email address." });
     } catch (err: any) {
-      console.error("[OTP Request Error]:", err);
+      console.error("[Forgot Password Request Error]:", err?.message);
       return res.status(500).json({ error: "Internal server error." });
     }
   });
 
-  app.post("/api/auth/forgot-password/verify", async (req, res): Promise<any> => {
+  app.post("/api/auth/check-email", createRateLimiter("check_email", 30, 60000, "Too many email checks. Please wait a minute."), async (req, res): Promise<any> => {
     try {
-      const { identifier, otp } = req.body;
-      if (!identifier || !otp) {
-        return res.status(400).json({ error: "Identifier and OTP are required." });
-      }
-
-      if (!firebaseAdminApp) {
-        return res.status(500).json({ error: "Firebase Admin is not configured." });
-      }
-
-      const adminDb = getFirestore(firebaseAdminApp);
-      const adminAuth = getAuth(firebaseAdminApp);
-      
-      let userDocSnap;
-      if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
-        if (usersByEmail.empty) {
-          return res.status(404).json({ error: "No account found with this email" });
-        }
-        userDocSnap = usersByEmail.docs[0];
-      } else {
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (usersByUsername.empty) {
-          return res.status(404).json({ error: "No username found" });
-        }
-        userDocSnap = usersByUsername.docs[0];
-      }
-
-      if (!userDocSnap) {
-        return res.status(404).json({ error: "User not found." });
-      }
-
-      const userData = userDocSnap.data();
-      const email = userData.email;
-      const uid = userData.uid;
-
-      const otpRef = adminDb.collection("otps").doc(email);
-
-      try {
-        await adminDb.runTransaction(async (transaction) => {
-          const otpDoc = await transaction.get(otpRef);
-          if (!otpDoc.exists) {
-            throw new Error("NO_OTP");
-          }
-          const otpData = otpDoc.data()!;
-          if (otpData.targetUid && otpData.targetUid !== uid) {
-            throw new Error("INVALID_SESSION");
-          }
-          const now = Date.now();
-          if (otpData.expiresAt.toMillis() < now) {
-            transaction.delete(otpRef);
-            throw new Error("EXPIRED");
-          }
-          if (otpData.attempts >= 5) {
-            transaction.delete(otpRef);
-            throw new Error("TOO_MANY_ATTEMPTS");
-          }
-          if (otpData.otp !== otp) {
-            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
-            throw new Error("INVALID_OTP");
-          }
-          // Delete on successful validation
-          transaction.delete(otpRef);
-        });
-      } catch (e: any) {
-        if (e.message === "NO_OTP") {
-          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
-        }
-        if (e.message === "INVALID_SESSION") {
-          return res.status(400).json({ error: "Invalid OTP session for this account." });
-        }
-        if (e.message === "EXPIRED") {
-          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
-        }
-        if (e.message === "TOO_MANY_ATTEMPTS") {
-          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
-        }
-        if (e.message === "INVALID_OTP") {
-          return res.status(400).json({ error: "Invalid OTP. Please try again." });
-        }
-        throw e;
-      }
-
-      // Update lastLoginAt
-      await adminDb.collection("users").doc(uid).update({
-         lastLoginAt: FieldValue.serverTimestamp()
-      });
-
-      const customToken = await adminAuth.createCustomToken(uid);
-      return res.json({ success: true, customToken });
-
-    } catch (err: any) {
-      console.error("[Verify Error]:", err);
-      return res.status(500).json({ error: "Internal server error." });
-    }
-  });
-
-  app.post("/api/auth/check-email", async (req, res): Promise<any> => {
-    console.log(`[Auth API] /check-email called with body:`, req.body);
-    try {
-      const { email } = req.body;
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      const cleanEmail = String(req.body?.email || "").toLowerCase().trim();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return res.json({ registered: false, error: "Invalid email format" });
       }
 
@@ -1150,34 +1633,20 @@ async function startServer() {
       }
       const adminDb = getFirestore(firebaseAdminApp);
       const adminAuth = getAuth(firebaseAdminApp);
-
-      const usersByEmail = await adminDb.collection("users").where("email", "==", email).limit(1).get();
-      if (!usersByEmail.empty) {
-        return res.json({ registered: true });
-      }
-
-      try {
-        await adminAuth.getUserByEmail(email);
-        return res.json({ registered: true });
-      } catch (e: any) {
-        if (e.code !== 'auth/user-not-found') {
-          console.error("Auth check email error:", e);
-        }
-      }
-
-      return res.json({ registered: false });
+      const registered = await isEmailAlreadyRegistered(adminDb, adminAuth, cleanEmail);
+      return res.json({ registered });
     } catch (e) {
-      console.error(`[Auth API] /check-email Error:`, e);
+      console.error("[Auth API] /check-email Error:", e);
       return res.status(500).json({ error: "Server error" });
     }
   });
 
-  app.post("/api/auth/forgot-password/verify-otp-only", async (req, res): Promise<any> => {
-    console.log(`[Auth API] /forgot-password/verify-otp-only called`);
+  app.post("/api/auth/forgot-password/verify-otp-only", createRateLimiter("fp_verify", 15, 60000, "Too many password reset OTP checks. Please wait a minute."), async (req, res): Promise<any> => {
     try {
-      const { identifier, otp } = req.body;
-      if (!identifier || !otp) {
-        return res.status(400).json({ error: "Identifier and OTP are required." });
+      const cleanEmail = String(req.body?.email || req.body?.identifier || "").toLowerCase().trim();
+      const cleanOtp = String(req.body?.otp || "").trim();
+      if (!cleanEmail || !cleanOtp) {
+        return res.status(400).json({ error: "Email and OTP are required." });
       }
 
       if (!firebaseAdminApp) {
@@ -1185,88 +1654,86 @@ async function startServer() {
       }
 
       const adminDb = getFirestore(firebaseAdminApp);
-      
-      let userDocSnap;
-      if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
-        if (usersByEmail.empty) {
-          return res.status(404).json({ error: "No account found with this email" });
-        }
-        userDocSnap = usersByEmail.docs[0];
-      } else {
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (usersByUsername.empty) {
-          return res.status(404).json({ error: "No username found" });
-        }
-        userDocSnap = usersByUsername.docs[0];
+      const userDocSnap = await findUserDoc(adminDb, cleanEmail, true);
+      if (!userDocSnap) {
+        return res.status(400).json({ error: "Invalid or expired verification code." });
       }
 
       const userData = userDocSnap.data();
-      const email = userData.email;
       const uid = userData.uid;
+      const otpRef = adminDb.collection("otps").doc(cleanEmail);
 
-      const otpRef = adminDb.collection("otps").doc(email);
+      const otpOutcome = await adminDb.runTransaction(async (transaction) => {
+        const otpDoc = await transaction.get(otpRef);
+        if (!otpDoc.exists) {
+          return { status: "NO_OTP" as const };
+        }
+        const otpData = otpDoc.data()!;
+        if (otpData.purpose !== "password_reset" || (otpData.targetUid && otpData.targetUid !== uid)) {
+          return { status: "INVALID_SESSION" as const };
+        }
+        const now = Date.now();
+        if (otpData.expiresAt.toMillis() < now) {
+          transaction.delete(otpRef);
+          return { status: "EXPIRED" as const };
+        }
+        if ((otpData.attempts || 0) >= 5) {
+          transaction.delete(otpRef);
+          return { status: "TOO_MANY_ATTEMPTS" as const };
+        }
+        if (otpData.otp !== cleanOtp) {
+          const nextAttempts = (otpData.attempts || 0) + 1;
+          if (nextAttempts >= 5) {
+            transaction.delete(otpRef);
+            return { status: "TOO_MANY_ATTEMPTS" as const };
+          }
+          transaction.update(otpRef, { attempts: nextAttempts });
+          return { status: "INVALID_OTP" as const, remaining: 5 - nextAttempts };
+        }
+        return { status: "OK" as const };
+      });
 
-      try {
-        await adminDb.runTransaction(async (transaction) => {
-          const otpDoc = await transaction.get(otpRef);
-          if (!otpDoc.exists) {
-            throw new Error("NO_OTP");
-          }
-          const otpData = otpDoc.data()!;
-          if (otpData.targetUid && otpData.targetUid !== uid) {
-            throw new Error("INVALID_SESSION");
-          }
-          const now = Date.now();
-          if (otpData.expiresAt.toMillis() < now) {
-            transaction.delete(otpRef);
-            throw new Error("EXPIRED");
-          }
-          if (otpData.attempts >= 5) {
-            transaction.delete(otpRef);
-            throw new Error("TOO_MANY_ATTEMPTS");
-          }
-          if (otpData.otp !== otp) {
-            transaction.update(otpRef, { attempts: otpData.attempts + 1 });
-            throw new Error("INVALID_OTP");
-          }
-        });
-      } catch (e: any) {
-        if (e.message === "NO_OTP") {
-          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
-        }
-        if (e.message === "INVALID_SESSION") {
-          return res.status(400).json({ error: "Invalid OTP session for this account." });
-        }
-        if (e.message === "EXPIRED") {
-          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
-        }
-        if (e.message === "TOO_MANY_ATTEMPTS") {
-          return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
-        }
-        if (e.message === "INVALID_OTP") {
-          return res.status(400).json({ error: "Invalid OTP. Please try again." });
-        }
-        throw e;
+      if (otpOutcome.status === "NO_OTP") {
+        return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+      }
+      if (otpOutcome.status === "INVALID_SESSION") {
+        return res.status(400).json({ error: "Invalid OTP session for this account." });
+      }
+      if (otpOutcome.status === "EXPIRED") {
+        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+      }
+      if (otpOutcome.status === "TOO_MANY_ATTEMPTS") {
+        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+      }
+      if (otpOutcome.status === "INVALID_OTP") {
+        return res.status(400).json({ error: `Invalid OTP. ${otpOutcome.remaining} attempt(s) remaining.` });
       }
 
       return res.json({ success: true, message: "OTP verified. Proceed to password reset." });
     } catch (err: any) {
-      console.error("[Verify OTP Only Error]:", err);
+      console.error("[Verify OTP Only Error]:", err?.message);
       return res.status(500).json({ error: "Internal server error." });
     }
   });
 
-  app.post("/api/auth/forgot-password/reset", async (req, res): Promise<any> => {
-    console.log(`[Auth API] /forgot-password/reset called`);
+  app.post("/api/auth/forgot-password/reset", createRateLimiter("fp_reset", 10, 60000, "Too many password reset attempts. Please wait a minute."), async (req, res): Promise<any> => {
     try {
-      const { identifier, otp, newPassword } = req.body;
-      if (!identifier || !otp || !newPassword) {
-        return res.status(400).json({ error: "All fields are required." });
+      const cleanEmail = String(req.body?.email || req.body?.identifier || "").toLowerCase().trim();
+      const cleanOtp = String(req.body?.otp || "").trim();
+      const newPassword = req.body?.newPassword;
+      const confirmNewPassword = req.body?.confirmNewPassword;
+
+      if (!cleanEmail || !cleanOtp || !newPassword) {
+        return res.status(400).json({ error: "Email, OTP, and new password are required." });
       }
 
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: "Password must be at least 6 characters." });
+      if (confirmNewPassword !== undefined && newPassword !== confirmNewPassword) {
+        return res.status(400).json({ error: "New password and confirm password do not match." });
+      }
+
+      const pwCheck = validateStrongPassword(newPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ error: pwCheck.error });
       }
 
       if (!firebaseAdminApp) {
@@ -1275,63 +1742,62 @@ async function startServer() {
 
       const adminDb = getFirestore(firebaseAdminApp);
       const adminAuth = getAuth(firebaseAdminApp);
-      
-      let userDocSnap;
-      if (identifier.includes("@")) {
-        const usersByEmail = await adminDb.collection("users").where("email", "==", identifier).get();
-        if (usersByEmail.empty) {
-          return res.status(404).json({ error: "No account found with this email" });
-        }
-        userDocSnap = usersByEmail.docs[0];
-      } else {
-        const usersByUsername = await adminDb.collection("users").where("username", "==", identifier.toLowerCase()).limit(1).get();
-        if (usersByUsername.empty) {
-          return res.status(404).json({ error: "No username found" });
-        }
-        userDocSnap = usersByUsername.docs[0];
+
+      const userDocSnap = await findUserDoc(adminDb, cleanEmail, true);
+      if (!userDocSnap) {
+        return res.status(400).json({ error: "Invalid or expired reset session." });
       }
 
       const userData = userDocSnap.data();
-      const email = userData.email;
       const uid = userData.uid;
+      const otpRef = adminDb.collection("otps").doc(cleanEmail);
 
-      const otpRef = adminDb.collection("otps").doc(email);
-
-      try {
-        await adminDb.runTransaction(async (transaction) => {
-          const otpDoc = await transaction.get(otpRef);
-          if (!otpDoc.exists) {
-            throw new Error("NO_OTP");
-          }
-          const otpData = otpDoc.data()!;
-          if (otpData.targetUid && otpData.targetUid !== uid) {
-            throw new Error("INVALID_SESSION");
-          }
-          const now = Date.now();
-          if (otpData.expiresAt.toMillis() < now) {
-            transaction.delete(otpRef);
-            throw new Error("EXPIRED");
-          }
-          if (otpData.otp !== otp) {
-            throw new Error("INVALID_OTP");
-          }
-          // Delete on success to prevent any replay or double-submit
+      const otpOutcome = await adminDb.runTransaction(async (transaction) => {
+        const otpDoc = await transaction.get(otpRef);
+        if (!otpDoc.exists) {
+          return { status: "NO_OTP" as const };
+        }
+        const otpData = otpDoc.data()!;
+        if (otpData.purpose !== "password_reset" || (otpData.targetUid && otpData.targetUid !== uid)) {
+          return { status: "INVALID_SESSION" as const };
+        }
+        const now = Date.now();
+        if (otpData.expiresAt.toMillis() < now) {
           transaction.delete(otpRef);
-        });
-      } catch (e: any) {
-        if (e.message === "NO_OTP") {
-          return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+          return { status: "EXPIRED" as const };
         }
-        if (e.message === "INVALID_SESSION") {
-          return res.status(400).json({ error: "Invalid OTP session for this account." });
+        if ((otpData.attempts || 0) >= 5) {
+          transaction.delete(otpRef);
+          return { status: "TOO_MANY_ATTEMPTS" as const };
         }
-        if (e.message === "EXPIRED") {
-          return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+        if (otpData.otp !== cleanOtp) {
+          const nextAttempts = (otpData.attempts || 0) + 1;
+          if (nextAttempts >= 5) {
+            transaction.delete(otpRef);
+            return { status: "TOO_MANY_ATTEMPTS" as const };
+          }
+          transaction.update(otpRef, { attempts: nextAttempts });
+          return { status: "INVALID_OTP" as const };
         }
-        if (e.message === "INVALID_OTP") {
-          return res.status(400).json({ error: "Invalid OTP. Password reset aborted." });
-        }
-        throw e;
+        // Single-use enforcement: delete OTP atomically upon reset
+        transaction.delete(otpRef);
+        return { status: "OK" as const };
+      });
+
+      if (otpOutcome.status === "NO_OTP") {
+        return res.status(400).json({ error: "No pending OTP found. Please request a new one." });
+      }
+      if (otpOutcome.status === "INVALID_SESSION") {
+        return res.status(400).json({ error: "Invalid OTP session for this account." });
+      }
+      if (otpOutcome.status === "EXPIRED") {
+        return res.status(400).json({ error: "OTP has expired. Please request a new one." });
+      }
+      if (otpOutcome.status === "TOO_MANY_ATTEMPTS") {
+        return res.status(429).json({ error: "Too many failed attempts. Please request a new OTP." });
+      }
+      if (otpOutcome.status === "INVALID_OTP") {
+        return res.status(400).json({ error: "Invalid OTP. Password reset aborted." });
       }
 
       const salt = await bcrypt.genSalt(10);
@@ -1340,43 +1806,92 @@ async function startServer() {
       await adminAuth.updateUser(uid, { password: newPassword });
 
       await adminDb.collection("users").doc(uid).update({
-        passwordHash: passwordHash,
+        passwordHash,
         updatedAt: FieldValue.serverTimestamp(),
-        lastLoginAt: FieldValue.serverTimestamp()
+        passwordUpdatedAt: FieldValue.serverTimestamp()
       });
 
-      // Fetch Admin/SuperAdmin roles for session initialization
-      const adminDocRef = adminDb.collection("admins").doc(uid);
-      const adminDocSnap = await adminDocRef.get();
-      let isAdmin = false;
-      let isSuperAdmin = false;
-      if (adminDocSnap.exists) {
-        const adminData = adminDocSnap.data();
-        if (adminData?.role === "admin" && adminData?.isActive === true) {
-           isAdmin = true;
-           isSuperAdmin = adminData?.isSuperAdmin === true;
-        }
+      // Revoke all existing sessions / refresh tokens across all devices
+      try {
+        await adminAuth.revokeRefreshTokens(uid);
+      } catch (revokeErr: any) {
+        console.warn("[Auth API] Notice revoking refresh tokens:", revokeErr?.message);
       }
 
-      // Generate verification custom login token
-      const customToken = await adminAuth.createCustomToken(uid);
+      otpRateLimit.delete("fp_" + cleanEmail);
+      otpRateLimit.delete(cleanEmail);
 
-      otpRateLimit.delete(email);
-
-      return res.json({ 
-        success: true, 
-        customToken, 
-        isAdmin, 
-        isSuperAdmin, 
-        message: "Password has been successfully reset. Logging you in..." 
+      // Do NOT return customToken: user must sign in explicitly with the new password
+      return res.json({
+        success: true,
+        requireRelogin: true,
+        message: "Password updated successfully. Please log in with your new password."
       });
     } catch (err: any) {
-      console.error("[Reset Password Error]:", err);
+      console.error("[Reset Password Error]:", err?.message);
       return res.status(500).json({ error: "Internal server error during password reset." });
     }
   });
 
-  app.post("/api/auth/set-username", async (req, res): Promise<any> => {
+  app.post("/api/auth/logout", async (req, res): Promise<any> => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith("Bearer ") && firebaseAdminApp) {
+        const idToken = authHeader.split("Bearer ")[1]?.trim();
+        if (idToken) {
+          const adminAuth = getAuth(firebaseAdminApp);
+          const adminDb = getFirestore(firebaseAdminApp);
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken);
+            await adminDb.collection("users").doc(decoded.uid).set({
+              lastLogoutAt: FieldValue.serverTimestamp()
+            }, { merge: true });
+          } catch {
+            // Token may already be expired/revoked
+          }
+        }
+      }
+      return res.json({ success: true, message: "Logged out successfully." });
+    } catch (err: any) {
+      return res.status(500).json({ error: "Failed to log out cleanly." });
+    }
+  });
+
+  app.post("/api/auth/logout-all", createRateLimiter("logout_all", 15, 60000, "Too many logout-all requests."), async (req, res): Promise<any> => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const idToken = authHeader.split("Bearer ")[1]?.trim();
+      if (!idToken || !firebaseAdminApp) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+
+      const adminAuth = getAuth(firebaseAdminApp);
+      const adminDb = getFirestore(firebaseAdminApp);
+      let decodedToken;
+      try {
+        decodedToken = await adminAuth.verifyIdToken(idToken, true);
+      } catch {
+        return res.status(401).json({ error: "Invalid or revoked token." });
+      }
+
+      const uid = decodedToken.uid;
+      await adminAuth.revokeRefreshTokens(uid);
+      await adminDb.collection("users").doc(uid).set({
+        lastLogoutAt: FieldValue.serverTimestamp(),
+        allSessionsRevokedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+
+      return res.json({ success: true, message: "Logged out from all devices successfully." });
+    } catch (err: any) {
+      console.error("[Logout All Error]:", err?.message);
+      return res.status(500).json({ error: "Failed to revoke all device sessions." });
+    }
+  });
+
+  app.post("/api/auth/set-username", createRateLimiter("set_username", 15, 60000, "Too many username update attempts."), async (req, res): Promise<any> => {
     try {
       const authHeader = req.headers.authorization;
       if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -1389,9 +1904,9 @@ async function startServer() {
 
       let decodedToken;
       try {
-        decodedToken = await adminAuth.verifyIdToken(idToken);
+        decodedToken = await adminAuth.verifyIdToken(idToken, true);
       } catch (e) {
-        return res.status(401).json({ error: "Invalid token" });
+        return res.status(401).json({ error: "Invalid or revoked token" });
       }
 
       let { username } = req.body;
@@ -1399,57 +1914,73 @@ async function startServer() {
         return res.status(400).json({ error: "Username is required." });
       }
 
-      username = username.toLowerCase();
+      username = username.toLowerCase().trim();
 
-      // Validate format
       if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
         return res.status(400).json({ error: "Username must be 3-20 characters long and can only contain lowercase letters, numbers, underscores, and dots." });
       }
 
-      const { isSafeWord } = await import('./src/lib/moderation.js');
+      const { isSafeWord } = await import("./src/lib/moderation.js");
       if (!isSafeWord(username)) {
         return res.status(400).json({ error: "This username is unavailable." });
       }
 
       const uid = decodedToken.uid;
       const userRef = adminDb.collection("users").doc(uid);
+      const usernameRef = adminDb.collection("usernames").doc(username);
 
-      await adminDb.runTransaction(async (transaction) => {
-        const userDoc = await transaction.get(userRef);
+      const txnStatus = await adminDb.runTransaction(async (transaction) => {
+        const [userDoc, usernameDoc, existingLowerQuery, existingExactQuery] = await Promise.all([
+          transaction.get(userRef),
+          transaction.get(usernameRef),
+          transaction.get(adminDb.collection("users").where("usernameLowercase", "==", username).limit(1)),
+          transaction.get(adminDb.collection("users").where("username", "==", username).limit(1))
+        ]);
+
         if (userDoc.exists && userDoc.data()?.username) {
-          throw new Error("ALREADY_SET");
+          return "ALREADY_SET";
         }
 
-        // Check uniqueness
-        const existingQuery = await transaction.get(
-          adminDb.collection("users").where("username", "==", username).limit(1)
-        );
-
-        if (!existingQuery.empty) {
-          throw new Error("NOT_UNIQUE");
+        if (usernameDoc.exists || !existingLowerQuery.empty || !existingExactQuery.empty) {
+          return "NOT_UNIQUE";
         }
 
-        const email = decodedToken.email || "";
+        const email = String(decodedToken.email || "").toLowerCase().trim();
+
+        transaction.set(usernameRef, {
+          uid,
+          username,
+          claimedAt: FieldValue.serverTimestamp(),
+          permanentlyReserved: true,
+          status: "active"
+        });
 
         transaction.set(userRef, {
           uid,
           email,
+          emailLowercase: email,
           username,
+          usernameLowercase: username,
           displayName: username,
+          accountStatus: "active",
+          hasSetCustomUsername: true,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp()
         }, { merge: true });
+
+        return "OK";
       });
+
+      if (txnStatus === "ALREADY_SET") {
+        return res.status(400).json({ error: "Username has already been set for this account." });
+      }
+      if (txnStatus === "NOT_UNIQUE") {
+        return res.status(409).json({ error: "This username is already taken." });
+      }
 
       return res.json({ success: true, message: "Username set successfully." });
     } catch (err: any) {
-      if (err.message === "ALREADY_SET") {
-        return res.status(400).json({ error: "Username has already been set for this account." });
-      }
-      if (err.message === "NOT_UNIQUE") {
-        return res.status(409).json({ error: "This username is already taken." });
-      }
-      console.error("[Set Username Error]", err);
+      console.error("[Set Username Error]", err?.message);
       return res.status(500).json({ error: "Internal server error." });
     }
   });
@@ -1462,12 +1993,36 @@ async function startServer() {
     });
   });
 
-  // SECURE SERVER-SIDE CLOUDINARY UPLOAD PROXY (Eliminates client-side CORS & direct fetch errors)
-  app.post("/api/upload-to-cloudinary", async (req, res): Promise<any> => {
+  // SECURE SERVER-SIDE CLOUDINARY UPLOAD PROXY (Authenticated + revocable token check + strict MIME/size validation)
+  app.post("/api/upload-to-cloudinary", createRateLimiter("upload_cloudinary", 15, 60000, "Upload limit reached. Please wait a minute before uploading again."), async (req, res): Promise<any> => {
     try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ") || !firebaseAdminApp) {
+        return res.status(401).json({ error: "Unauthorized: Please log in to upload." });
+      }
+      const idToken = authHeader.split("Bearer ")[1]?.trim();
+      if (!idToken) {
+        return res.status(401).json({ error: "Unauthorized: Missing token." });
+      }
+      let decodedUploadUser: any = null;
+      try {
+        decodedUploadUser = await getAuth(firebaseAdminApp).verifyIdToken(idToken, true);
+      } catch {
+        return res.status(401).json({ error: "Session expired or revoked. Please log in again." });
+      }
+      if (decodedUploadUser.email_verified !== true) {
+        return res.status(403).json({ error: "Please verify your email before uploading." });
+      }
+
       const { fileData } = req.body;
-      if (!fileData) {
-        return res.status(400).json({ error: "Missing fileData parameter." });
+      if (!fileData || typeof fileData !== "string") {
+        return res.status(400).json({ error: "Missing or invalid fileData parameter." });
+      }
+      if (!/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(fileData)) {
+        return res.status(400).json({ error: "Invalid image format. Only JPEG, PNG, WEBP, or GIF images are allowed." });
+      }
+      if (fileData.length > 12 * 1024 * 1024) {
+        return res.status(413).json({ error: "Uploaded image exceeds maximum permitted size." });
       }
 
       const cloudName = process.env.VITE_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
@@ -1524,100 +2079,163 @@ async function startServer() {
   });
 
 
-  // Middleware to verify admin access
+  // Middleware to verify admin access (Strictly ONLY harivant77@gmail.com with active verified session & DB record)
   const verifyAdmin = async (req: any, res: any, next: any) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      console.log("[Verify Admin] Unauthorized: Missing or invalid token.");
       return res.status(401).json({ error: "Missing or malformed Authorization header." });
     }
     const idToken = authHeader.split("Bearer ")[1]?.trim();
     if (!idToken) {
-      console.log("[Verify Admin] Unauthorized: Malformed token.");
       return res.status(401).json({ error: "Invalid Authorization Bearer Token representation." });
     }
     if (!firebaseAdminApp) {
-      console.log("[Verify Admin] Internal Error: Firebase Admin SDK not initialized.");
       return res.status(500).json({ error: "Firebase Admin is not configured." });
     }
     try {
       const adminAuth = getAuth(firebaseAdminApp);
       const adminDb = getFirestore(firebaseAdminApp);
-      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const decodedToken = await adminAuth.verifyIdToken(idToken, true);
       const uid = decodedToken.uid;
-      
-      console.log(`[Verify Admin] User UID received: ${uid}`);
+      const emailLower = String(decodedToken.email || "").toLowerCase().trim();
+      const DESIGNATED_ADMIN_EMAIL = "harivant77@gmail.com";
+
+      if (emailLower !== DESIGNATED_ADMIN_EMAIL || decodedToken.email_verified !== true) {
+        return res.status(403).json({ error: "Forbidden: Not an admin." });
+      }
+
+      const adminDocRef = adminDb.collection("admins").doc(uid);
+      const adminDocSnap = await adminDocRef.get();
 
       let isAdmin = false;
       let isSuperAdmin = false;
 
-      console.log(`[Verify Admin] Checking Firestore 'admins' collection for UID: ${uid}`);
-      const adminDocRef = adminDb.collection("admins").doc(uid);
-      const adminDocSnap = await adminDocRef.get();
-      
       if (adminDocSnap.exists) {
-        console.log(`[Verify Admin] Document found in 'admins' collection for UID: ${uid}`);
         const adminData = adminDocSnap.data();
-        console.log(`[Verify Admin] Admin Data:`, adminData);
         if (adminData?.role === "admin" && adminData?.isActive === true) {
           isAdmin = true;
           isSuperAdmin = adminData?.isSuperAdmin === true;
-          console.log(`[Verify Admin] Access Granted. isSuperAdmin: ${isSuperAdmin}`);
-        } else {
-          console.log(`[Verify Admin] Access Denied. Valid role 'admin' and isActive 'true' not met.`);
         }
       } else {
-        console.log(`[Verify Admin] Document NOT found in 'admins' collection for UID: ${uid}`);
-        
-        // Auto-grant Super Admin for the creator or test user
-        const emailLower = decodedToken.email?.toLowerCase() || "";
-        if (emailLower === "joshihimanshu8469@gmail.com" || emailLower === "harivant77@gmail.com" || (emailLower && emailLower === "harivant77@gmail.com" && uid === "FP5vy26AfgV3KXw3VP4C9SN98km2")) {
-          console.log(`[Verify Admin] Auto-granting Super Admin to creator/test user: ${emailLower}`);
-          await adminDocRef.set({
-            role: "admin",
-            isActive: true,
-            isSuperAdmin: true,
-            email: emailLower,
-            createdAt: new Date().toISOString()
-          });
-          isAdmin = true;
-          isSuperAdmin = true;
-        }
+        await adminDocRef.set({
+          role: "admin",
+          isActive: true,
+          isSuperAdmin: true,
+          email: DESIGNATED_ADMIN_EMAIL,
+          createdAt: new Date().toISOString()
+        });
+        isAdmin = true;
+        isSuperAdmin = true;
       }
 
       if (!isAdmin) {
-        console.log(`[Verify Admin] Returning 403 Forbidden.`);
         return res.status(403).json({ error: "Forbidden: Not an admin." });
       }
-      
+
       req.user = decodedToken;
       req.adminData = { role: "admin", isSuperAdmin };
       next();
     } catch (err: any) {
-      console.error("[Verify Admin] Error verifying token or reading Firestore:", err?.message);
+      console.error("[Verify Admin] Error verifying token:", err?.message);
       return res.status(401).json({ error: "Authentication failed: ID Token is invalid or expired." });
     }
   };
 
-  app.post("/api/auth/verify-admin", verifyAdmin, (req: any, res: any) => {
+  app.post("/api/auth/verify-admin", createRateLimiter("verify_admin", 30, 60000, "Too many admin verification attempts."), verifyAdmin, (req: any, res: any) => {
     res.json({ isAdmin: true, isSuperAdmin: req.adminData?.isSuperAdmin === true });
   });
 
+  // SECURE FCM DEVICE TOKEN REGISTRATION (Supports immediate pre-login Android registration + authenticated UID binding)
+  app.post("/api/fcm/register", createRateLimiter("fcm_register", 30, 60000, "Too many notification registration attempts."), async (req, res): Promise<any> => {
+    try {
+      if (!firebaseAdminApp) {
+        return res.status(503).json({ error: "Firebase Admin is not configured." });
+      }
+      const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+      const platform = req.body?.platform === "android" ? "android" : "";
+      const appName = req.body?.app === "sumora" ? "sumora" : "";
+
+      if (!rawToken || rawToken.length < 20 || rawToken.length > 512 || !/^[a-zA-Z0-9:_\-]+$/.test(rawToken)) {
+        return res.status(400).json({ error: "Invalid FCM registration token." });
+      }
+      if (platform !== "android" || appName !== "sumora") {
+        return res.status(400).json({ error: "Unsupported platform or application identifier." });
+      }
+
+      const adminDb = getFirestore(firebaseAdminApp);
+      const adminAuth = getAuth(firebaseAdminApp);
+
+      let verifiedUid: string | null = null;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith("Bearer ")) {
+        const idToken = authHeader.split("Bearer ")[1]?.trim();
+        if (idToken) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken, true);
+            verifiedUid = decoded.uid;
+          } catch {
+            return res.status(401).json({ error: "Invalid or expired authorization token." });
+          }
+        }
+      }
+
+      const tokenRef = adminDb.collection("fcm_tokens").doc(rawToken);
+      const existingSnap = await tokenRef.get();
+      const existingUid = existingSnap.exists ? (existingSnap.data()?.uid || null) : null;
+      const effectiveUid = verifiedUid || existingUid;
+
+      await tokenRef.set({
+        token: rawToken,
+        uid: effectiveUid,
+        platform: "android",
+        app: "sumora",
+        updatedAt: FieldValue.serverTimestamp(),
+        createdAt: existingSnap.exists ? (existingSnap.data()?.createdAt || FieldValue.serverTimestamp()) : FieldValue.serverTimestamp()
+      }, { merge: true });
+
+      if (verifiedUid) {
+        await adminDb.collection("users").doc(verifiedUid).set({
+          fcmToken: rawToken,
+          fcmTokenUpdatedAt: FieldValue.serverTimestamp()
+        }, { merge: true }).catch(() => {});
+      }
+
+      return res.json({ success: true, uid: effectiveUid });
+    } catch (e: any) {
+      console.error("[FCM Register API Error]:", e?.message);
+      return res.status(500).json({ error: "Failed to register notification token." });
+    }
+  });
+
   // PRODUCTION SECURE ENDPOINT TO SEND PUSH NOTIFICATIONS
-  app.post("/api/send-notification", verifyAdmin, async (req: any, res: any): Promise<any> => {
-    const { title, message, imageUrl, postId } = req.body;
-    if (!title || !message) {
+  app.post("/api/send-notification", createRateLimiter("send_notification", 30, 60000, "Too many notification requests."), verifyAdmin, async (req: any, res: any): Promise<any> => {
+    const cleanTitle = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+    const cleanMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const cleanImageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl.trim() : "";
+    const cleanPostId = typeof req.body?.postId === "string" ? req.body.postId.trim() : "";
+
+    if (!cleanTitle || !cleanMessage) {
       return res.status(400).json({ error: "Notification title and message are required." });
     }
+    if (cleanTitle.length > 120 || cleanMessage.length > 500) {
+      return res.status(400).json({ error: "Notification title or message exceeds allowed length." });
+    }
+    if (cleanImageUrl && !isSafeHttpUrl(cleanImageUrl)) {
+      return res.status(400).json({ error: "Notification image URL must be a valid HTTP/HTTPS link." });
+    }
+    if (cleanPostId && !isSafeDocId(cleanPostId)) {
+      return res.status(400).json({ error: "Invalid postId format." });
+    }
+
     const adminDb = getFirestore(firebaseAdminApp!);
     const adminMessaging = getMessaging(firebaseAdminApp!);
     
     try {
       await adminDb.collection("notifications").add({
-        title: String(title).trim(),
-        message: String(message).trim(),
-        imageUrl: imageUrl ? String(imageUrl).trim() : null,
-        postId: postId ? String(postId).trim() : null,
+        title: cleanTitle,
+        message: cleanMessage,
+        imageUrl: cleanImageUrl || null,
+        postId: cleanPostId || null,
         createdAt: FieldValue.serverTimestamp()
       });
       const activeTokens: string[] = [];
@@ -1635,36 +2253,58 @@ async function startServer() {
           activeTokens.push(String(tokenData.token).trim());
         }
       });
-      const uniqueTokens = [...new Set(activeTokens.filter(t => t.length > 10))];
-      if (uniqueTokens.length === 0) return res.json({ success: true, message: "Stored locally, but no valid FCM tokens found to deliver to." });
+      const uniqueTokens = [...new Set(activeTokens.filter(t => t.length >= 20))];
+      if (uniqueTokens.length === 0) return res.json({ success: true, message: "Stored in notifications log, no registered FCM device tokens yet." });
       let successCount = 0;
       let failureCount = 0;
       const batchSize = 500;
+      const permanentErrors = new Set([
+        "messaging/registration-token-not-registered",
+        "messaging/invalid-registration-token",
+        "messaging/invalid-argument"
+      ]);
+
       for (let i = 0; i < uniqueTokens.length; i += batchSize) {
         const tokenBatch = uniqueTokens.slice(i, i + batchSize);
         const response = await adminMessaging.sendEachForMulticast({
           tokens: tokenBatch,
           notification: {
-            title: String(title).trim(),
-            body: String(message).trim(),
-            imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
+            title: cleanTitle,
+            body: cleanMessage,
+            imageUrl: cleanImageUrl || undefined,
+          },
+          android: {
+            priority: "high",
+            notification: {
+              channelId: "fcm_default_channel",
+              sound: "default",
+              icon: "ic_stat_notification",
+              color: "#8115cd",
+              defaultSound: true,
+              defaultVibrateTimings: true
+            }
           },
           data: {
-            postId: postId ? String(postId).trim() : "",
+            title: cleanTitle,
+            message: cleanMessage,
+            imageUrl: cleanImageUrl || "",
+            postId: cleanPostId || "",
             click_action: "FLUTTER_NOTIFICATION_CLICK"
           }
         });
         successCount += response.successCount;
         failureCount += response.failureCount;
-        const failedTokens = response.responses.map((resp, idx) => (!resp.success ? tokenBatch[idx] : null)).filter(Boolean);
-        if (failedTokens.length > 0) {
-           for (const deadToken of failedTokens) {
-             const querySnap = await adminDb.collection("users").where("fcmToken", "==", deadToken).get();
-             for (const docSnap of querySnap.docs) {
-               await adminDb.collection("users").doc(docSnap.id).update({ fcmToken: null });
-             }
-             await adminDb.collection("fcm_tokens").doc(deadToken as string).delete();
-           }
+        const deadTokens = response.responses
+          .map((resp, idx) => (!resp.success && resp.error && permanentErrors.has(resp.error.code) ? tokenBatch[idx] : null))
+          .filter(Boolean) as string[];
+        if (deadTokens.length > 0) {
+          for (const deadToken of deadTokens) {
+            const querySnap = await adminDb.collection("users").where("fcmToken", "==", deadToken).get();
+            for (const docSnap of querySnap.docs) {
+              await adminDb.collection("users").doc(docSnap.id).update({ fcmToken: null }).catch(() => {});
+            }
+            await adminDb.collection("fcm_tokens").doc(deadToken).delete().catch(() => {});
+          }
         }
       }
       return res.json({ success: true, successCount, failureCount, totalTokensAttempted: uniqueTokens.length });
@@ -1674,12 +2314,15 @@ async function startServer() {
   });
 
 
-  app.post("/api/admin/approve-upload", verifyAdmin, async (req: any, res: any) => {
+  app.post("/api/admin/approve-upload", createRateLimiter("admin_action", 30, 60000, "Too many admin actions."), verifyAdmin, async (req: any, res: any) => {
     try {
       const { uploadId } = req.body;
+      if (!isSafeDocId(uploadId)) {
+        return res.status(400).json({ error: "Invalid uploadId parameter." });
+      }
       const adminDb = getFirestore(firebaseAdminApp!);
       
-      const uploadRef = adminDb.collection("upload_queue").doc(uploadId);
+      const uploadRef = adminDb.collection("upload_queue").doc(uploadId.trim());
       const uploadSnap = await uploadRef.get();
       if (!uploadSnap.exists) return res.status(404).json({ error: "Upload not found" });
       
@@ -1716,23 +2359,30 @@ async function startServer() {
     }
   });
 
-  app.post("/api/admin/reject-upload", verifyAdmin, async (req: any, res: any) => {
+  app.post("/api/admin/reject-upload", createRateLimiter("admin_action", 30, 60000, "Too many admin actions."), verifyAdmin, async (req: any, res: any) => {
     try {
       const { uploadId } = req.body;
+      if (!isSafeDocId(uploadId)) {
+        return res.status(400).json({ error: "Invalid uploadId parameter." });
+      }
       const adminDb = getFirestore(firebaseAdminApp!);
-      await adminDb.collection("upload_queue").doc(uploadId).delete();
+      await adminDb.collection("upload_queue").doc(uploadId.trim()).delete();
       return res.json({ success: true });
     } catch (e: any) {
       return res.status(500).json({ error: e.message });
     }
   });
 
-  app.post("/api/admin/delete-pin", verifyAdmin, async (req: any, res: any) => {
+  app.post("/api/admin/delete-pin", createRateLimiter("admin_action", 30, 60000, "Too many admin actions."), verifyAdmin, async (req: any, res: any) => {
     try {
       const { pinId } = req.body;
+      if (!isSafeDocId(pinId)) {
+        return res.status(400).json({ error: "Invalid pinId parameter." });
+      }
+      const cleanPinId = pinId.trim();
       const adminDb = getFirestore(firebaseAdminApp!);
-      await adminDb.collection("posts").doc(pinId).delete();
-      await adminDb.collection("deleted_pins").doc(pinId).set({
+      await adminDb.collection("posts").doc(cleanPinId).delete();
+      await adminDb.collection("deleted_pins").doc(cleanPinId).set({
         deletedAt: FieldValue.serverTimestamp(),
         deletedBy: req.user.uid
       });
@@ -1742,8 +2392,11 @@ async function startServer() {
     }
   });
 
-  app.post("/api/user/delete-own-post", async (req: any, res: any) => {
+  app.post("/api/user/delete-own-post", createRateLimiter("user_delete_post", 15, 60000, "Too many post delete attempts."), async (req: any, res: any) => {
     try {
+      if (!firebaseAdminApp) {
+        return res.status(503).json({ error: "Firebase Admin is not configured." });
+      }
       const authHeader = req.headers.authorization;
       if (!authHeader || !authHeader.startsWith("Bearer ")) {
         return res.status(401).json({ error: "Unauthorized: No token provided." });
@@ -1752,18 +2405,19 @@ async function startServer() {
       if (!idToken) {
         return res.status(401).json({ error: "Invalid token format." });
       }
-      const adminAuth = getAuth(firebaseAdminApp!);
-      const decodedToken = await adminAuth.verifyIdToken(idToken);
+      const adminAuth = getAuth(firebaseAdminApp);
+      const decodedToken = await adminAuth.verifyIdToken(idToken, true);
       const uid = decodedToken.uid;
       const userEmail = decodedToken.email || "";
 
       const { postId } = req.body;
-      if (!postId) {
-        return res.status(400).json({ error: "Missing postId parameter." });
+      if (!isSafeDocId(postId)) {
+        return res.status(400).json({ error: "Missing or invalid postId parameter." });
       }
+      const cleanPostId = postId.trim();
 
-      const adminDb = getFirestore(firebaseAdminApp!);
-      const postRef = adminDb.collection("posts").doc(postId);
+      const adminDb = getFirestore(firebaseAdminApp);
+      const postRef = adminDb.collection("posts").doc(cleanPostId);
       const postSnap = await postRef.get();
 
       if (!postSnap.exists) {
@@ -1776,7 +2430,7 @@ async function startServer() {
 
       if (authorUid === uid || (authorEmail && authorEmail === userEmail)) {
         await postRef.delete();
-        await adminDb.collection("deleted_pins").doc(postId).set({
+        await adminDb.collection("deleted_pins").doc(cleanPostId).set({
           deletedAt: FieldValue.serverTimestamp(),
           deletedBy: uid,
           reason: "user_deleted"
@@ -1791,13 +2445,30 @@ async function startServer() {
     }
   });
 
-  app.post("/api/admin/create-pin", verifyAdmin, async (req: any, res: any) => {
+  app.post("/api/admin/create-pin", createRateLimiter("admin_action", 30, 60000, "Too many admin actions."), verifyAdmin, async (req: any, res: any) => {
     try {
       const { newPin } = req.body;
+      if (!newPin || typeof newPin !== "object") {
+        return res.status(400).json({ error: "Invalid pin payload." });
+      }
+      const cleanTitle = typeof newPin.title === "string" ? newPin.title.trim() : "";
+      const cleanImageUrl = typeof newPin.imageUrl === "string" ? newPin.imageUrl.trim() : "";
+      const cleanDesc = typeof newPin.description === "string" ? newPin.description.trim() : "";
+      if (!cleanTitle || cleanTitle.length > 100) {
+        return res.status(400).json({ error: "Pin title is required (max 100 characters)." });
+      }
+      if (!isSafeHttpUrl(cleanImageUrl)) {
+        return res.status(400).json({ error: "Valid HTTP/HTTPS imageUrl is required." });
+      }
+      const { isSafeWord } = await import("./src/lib/moderation.js");
+      if (!isSafeWord(cleanTitle) || !isSafeWord(cleanDesc)) {
+        return res.status(400).json({ error: "Content moderation rejected inappropriate text." });
+      }
+
       const adminDb = getFirestore(firebaseAdminApp!);
       
-      if (newPin.category && newPin.category !== 'All') {
-        const categoryId = newPin.category.trim();
+      if (newPin.category && typeof newPin.category === "string" && newPin.category.trim() !== 'All') {
+        const categoryId = newPin.category.trim().slice(0, 40);
         const categoryRef = adminDb.collection("categories").doc(categoryId);
         const catSnap = await categoryRef.get();
         if (!catSnap.exists) {
@@ -1806,16 +2477,16 @@ async function startServer() {
       }
 
       const postData = {
-        imageUrl: newPin.imageUrl || '',
-        thumbnailUrl: newPin.thumbnailUrl || newPin.imageUrl || '',
-        title: newPin.title || 'Untitled Post',
-        caption: newPin.description || '',
-        category: newPin.category || 'All',
-        tags: newPin.tags || [],
+        imageUrl: cleanImageUrl,
+        thumbnailUrl: (newPin.thumbnailUrl && isSafeHttpUrl(newPin.thumbnailUrl)) ? newPin.thumbnailUrl.trim() : cleanImageUrl,
+        title: cleanTitle,
+        caption: cleanDesc.slice(0, 800),
+        category: (typeof newPin.category === "string" && newPin.category.trim()) ? newPin.category.trim().slice(0, 40) : 'All',
+        tags: Array.isArray(newPin.tags) ? newPin.tags.slice(0, 10).map((t: any) => String(t).trim()).filter(Boolean) : [],
         author: {
-          name: newPin.author?.name || 'Sumora Creator',
-          avatar: newPin.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
-          email: newPin.author?.email || ''
+          name: (typeof newPin.author?.name === "string" && newPin.author.name.trim()) ? newPin.author.name.trim().slice(0, 60) : 'Sumora Creator',
+          avatar: (newPin.author?.avatar && isSafeHttpUrl(newPin.author.avatar)) ? newPin.author.avatar.trim() : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150&auto=format&fit=crop',
+          email: typeof newPin.author?.email === "string" ? newPin.author.email.trim().slice(0, 120) : ''
         },
         likesCount: 0,
         comments: [],
@@ -1831,28 +2502,35 @@ async function startServer() {
     }
   });
 
-  app.post("/api/admin/delete-user", verifyAdmin, async (req: any, res: any) => {
+  app.post("/api/admin/delete-user", createRateLimiter("admin_action", 30, 60000, "Too many admin actions."), verifyAdmin, async (req: any, res: any) => {
     try {
       const { uid } = req.body;
       if (req.adminData?.isSuperAdmin !== true) {
         return res.status(403).json({ error: "Forbidden: Super Admin only." });
+      }
+      if (!isSafeDocId(uid)) {
+        return res.status(400).json({ error: "Invalid uid parameter." });
+      }
+      const targetUid = uid.trim();
+      if (targetUid === req.user?.uid) {
+        return res.status(400).json({ error: "Admin cannot delete their own admin account from this endpoint." });
       }
       
       const adminAuth = getAuth(firebaseAdminApp!);
       const adminDb = getFirestore(firebaseAdminApp!);
       
       try {
-        await adminAuth.deleteUser(uid);
+        await adminAuth.deleteUser(targetUid);
       } catch (e) {}
-      await adminDb.collection("users").doc(uid).delete();
+      await adminDb.collection("users").doc(targetUid).delete();
       return res.json({ success: true });
     } catch (e: any) {
       return res.status(500).json({ error: e.message });
     }
   });
 
-  // COMPLETE USER DATA PURGE ON DELETING ACCOUNT
-  app.post("/api/user/delete-account-completely", async (req, res): Promise<any> => {
+  // COMPLETE USER DATA PURGE ON DELETING ACCOUNT (Identity-verified + permanent username reservation)
+  app.post("/api/user/delete-account-completely", createRateLimiter("delete_account", 10, 60000, "Too many account deletion requests."), async (req, res): Promise<any> => {
     if (!firebaseAdminApp) {
       return res.status(500).json({ error: "Firebase Admin is not configured on this container host." });
     }
@@ -1871,107 +2549,128 @@ async function startServer() {
     const adminDb = getFirestore(firebaseAdminApp);
 
     try {
-      const decodedToken = await adminAuth.verifyIdToken(idToken);
-      const uid = decodedToken.uid;
-      const email = decodedToken.email || "";
-
-      console.log(`[Account Delete API] Initiating full purge of data for user ${uid} (${email})`);
-
-      // 1. Get user details (like username) from "users" collection
-      let username = "";
+      let decodedToken;
       try {
-        const userDoc = await adminDb.collection("users").doc(uid).get();
-        if (userDoc.exists) {
-          const userData = userDoc.data();
-          if (userData && userData.username) {
-            username = userData.username;
+        decodedToken = await adminAuth.verifyIdToken(idToken, true);
+      } catch (tokenErr: any) {
+        return res.status(401).json({ error: "Session expired or revoked. Please log in again before deleting your account." });
+      }
+
+      const uid = decodedToken.uid;
+      const email = String(decodedToken.email || "").toLowerCase().trim();
+      const { password, confirmText } = req.body || {};
+
+      if (String(confirmText || "").trim().toUpperCase() !== "DELETE") {
+        return res.status(400).json({ error: "Confirmation failed: please type DELETE to confirm account deletion." });
+      }
+
+      // 1. Fetch user profile & verify identity before irreversible deletion
+      const userDoc = await adminDb.collection("users").doc(uid).get();
+      let username = "";
+      if (userDoc.exists) {
+        const userData = userDoc.data()!;
+        username = userData.username || "";
+        if (userData.passwordHash) {
+          if (!password || typeof password !== "string") {
+            return res.status(400).json({ error: "Password is required to confirm account deletion." });
+          }
+          const isPwValid = await bcrypt.compare(password, userData.passwordHash);
+          if (!isPwValid) {
+            return res.status(401).json({ error: "Incorrect password. Account deletion aborted." });
           }
         }
-      } catch (err) {
-        console.warn(`[Account Delete API] Failed to fetch user profile for username lookup:`, err);
-      }
-
-      // 2. Delete from "users" collection
-      await adminDb.collection("users").doc(uid).delete();
-      console.log(`[Account Delete API] Deleted document from 'users' for UID ${uid}`);
-
-      // 3. Delete from "usernames" collection to free up the handle
-      if (username) {
-        await adminDb.collection("usernames").doc(username).delete();
-        console.log(`[Account Delete API] Deleted username document from 'usernames' for handle: ${username}`);
-      }
-
-      // 4. Delete all "upload_queue" submissions
-      try {
-        const uploadQueueSnapshot = await adminDb.collection("upload_queue").where("uid", "==", uid).get();
-        const batch = adminDb.batch();
-        uploadQueueSnapshot.forEach((docSnap) => {
-          batch.delete(docSnap.ref);
-        });
-        await batch.commit();
-        console.log(`[Account Delete API] Deleted ${uploadQueueSnapshot.size} submissions from 'upload_queue'`);
-      } catch (err) {
-        console.error(`[Account Delete API] Failed to delete 'upload_queue' submissions:`, err);
-      }
-
-      // 5. Delete all "likes"
-      try {
-        const likesSnapshot = await adminDb.collection("likes").where("uid", "==", uid).get();
-        const batch = adminDb.batch();
-        likesSnapshot.forEach((docSnap) => {
-          batch.delete(docSnap.ref);
-        });
-        await batch.commit();
-        console.log(`[Account Delete API] Deleted ${likesSnapshot.size} likes from 'likes'`);
-      } catch (err) {
-        console.error(`[Account Delete API] Failed to delete 'likes':`, err);
-      }
-
-      // 6. Delete all "saved_posts"
-      try {
-        const savedPostsSnapshot = await adminDb.collection("saved_posts").where("uid", "==", uid).get();
-        const batch = adminDb.batch();
-        savedPostsSnapshot.forEach((docSnap) => {
-          batch.delete(docSnap.ref);
-        });
-        await batch.commit();
-        console.log(`[Account Delete API] Deleted ${savedPostsSnapshot.size} saved posts from 'saved_posts'`);
-      } catch (err) {
-        console.error(`[Account Delete API] Failed to delete 'saved_posts':`, err);
-      }
-
-      // 7. Delete all public "posts" published by this user (where author.email == user's email)
-      if (email) {
-        try {
-          const postsSnapshot = await adminDb.collection("posts").where("author.email", "==", email).get();
-          const batch = adminDb.batch();
-          postsSnapshot.forEach((docSnap) => {
-            batch.delete(docSnap.ref);
-          });
-          await batch.commit();
-          console.log(`[Account Delete API] Deleted ${postsSnapshot.size} published posts from 'posts'`);
-        } catch (err) {
-          console.error(`[Account Delete API] Failed to delete published 'posts':`, err);
+      } else {
+        // Require recent login (< 10 min) if profile doc absent
+        const authTime = decodedToken.auth_time || 0;
+        if (Date.now() / 1000 - authTime > 600) {
+          return res.status(401).json({ error: "Please log in again before deleting your account." });
         }
       }
 
-      // 8. Delete user from Firebase Authentication
+      // 2. Revoke all active refresh tokens immediately
+      await adminAuth.revokeRefreshTokens(uid).catch(() => {});
+
+      // 3. Delete user profile from "users" collection and clean pending OTPs
+      await adminDb.collection("users").doc(uid).delete();
+      if (email) {
+        await adminDb.collection("otps").doc(email).delete().catch(() => {});
+      }
+
+      // 4. Retain username permanently in "usernames" registry (Never re-allocated even after deletion)
+      if (username) {
+        const cleanUsername = username.toLowerCase().trim();
+        await adminDb.collection("usernames").doc(cleanUsername).set({
+          uid: "retired_" + uid,
+          username: cleanUsername,
+          status: "retired_permanent",
+          permanentlyReserved: true,
+          retiredAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+      }
+
+      // 5. Delete "upload_queue", "likes", "saved_posts", "fcm_tokens", and user-authored "posts"
+      const cleanupQueries: Promise<any>[] = [
+        adminDb.collection("upload_queue").where("uid", "==", uid).get().then(async (snap) => {
+          if (snap.empty) return;
+          const batch = adminDb.batch();
+          snap.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }),
+        adminDb.collection("likes").where("uid", "==", uid).get().then(async (snap) => {
+          if (snap.empty) return;
+          const batch = adminDb.batch();
+          snap.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }),
+        adminDb.collection("saved_posts").where("uid", "==", uid).get().then(async (snap) => {
+          if (snap.empty) return;
+          const batch = adminDb.batch();
+          snap.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }),
+        adminDb.collection("fcm_tokens").where("uid", "==", uid).get().then(async (snap) => {
+          if (snap.empty) return;
+          const batch = adminDb.batch();
+          snap.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }),
+        adminDb.collection("posts").where("author.uid", "==", uid).get().then(async (snap) => {
+          if (snap.empty) return;
+          const batch = adminDb.batch();
+          snap.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        })
+      ];
+
+      if (email) {
+        cleanupQueries.push(
+          adminDb.collection("posts").where("author.email", "==", email).get().then(async (snap) => {
+            if (snap.empty) return;
+            const batch = adminDb.batch();
+            snap.forEach(d => batch.delete(d.ref));
+            await batch.commit();
+          })
+        );
+      }
+
+      await Promise.allSettled(cleanupQueries);
+
+      // 6. Delete user from Firebase Authentication
       try {
         await adminAuth.deleteUser(uid);
-        console.log(`[Account Delete API] Deleted user ${uid} from Firebase Auth`);
       } catch (err) {
         console.error(`[Account Delete API] Failed to delete user from Firebase Auth:`, err);
       }
 
-      return res.json({ success: true, message: "Account and all associated user data deleted completely." });
+      return res.json({ success: true, message: "Account deleted completely. Your username remains permanently retired." });
     } catch (e: any) {
-      console.error(`[Account Delete API] Error deleting user:`, e);
-      return res.status(500).json({ error: e.message });
+      console.error(`[Account Delete API] Error deleting user:`, e?.message);
+      return res.status(500).json({ error: e?.message || "Failed to delete account." });
     }
   });
 
   // PROFESSIONAL BACKEND-ONLY UPLOAD VALIDATION & TAG MANAGEMENT SYSTEM
-  app.post("/api/submit-upload", async (req, res): Promise<any> => {
+  app.post("/api/submit-upload", createRateLimiter("submit_upload", 15, 60000, "Too many upload submissions. Please wait a minute."), async (req, res): Promise<any> => {
     if (!firebaseAdminApp) {
       return res.status(500).json({ error: "Firebase Admin is not configured on this container host." });
     }
@@ -1994,20 +2693,40 @@ async function startServer() {
     let decodedToken: any = null;
 
     try {
-      decodedToken = await adminAuth.verifyIdToken(idToken);
+      decodedToken = await adminAuth.verifyIdToken(idToken, true);
       uid = decodedToken.uid;
     } catch (err: any) {
       console.error("[Submit Upload API] verifyIdToken failed:", err?.message);
-      return res.status(401).json({ error: "Authentication failed: ID Token is invalid or has expired." });
+      return res.status(401).json({ error: "Authentication failed: ID Token is invalid or revoked." });
+    }
+
+    if (decodedToken.email_verified !== true) {
+      return res.status(403).json({ error: "Please verify your email address before submitting uploads." });
     }
 
     try {
       const { imageUrl, thumbnailUrl, title, description, tags, category } = req.body;
 
-      // 2. Validate Title Constraint
-      const trimmedTitle = (title || "").trim();
-      if (!trimmedTitle) {
-        return res.status(400).json({ error: "Upload rejected: Title is required and cannot be empty or contain only spaces." });
+      if (!isSafeHttpUrl(imageUrl)) {
+        return res.status(400).json({ error: "Upload rejected: Valid HTTP/HTTPS imageUrl is required." });
+      }
+      if (thumbnailUrl && !isSafeHttpUrl(thumbnailUrl)) {
+        return res.status(400).json({ error: "Upload rejected: Invalid thumbnailUrl." });
+      }
+
+      // 2. Validate Title & Description Constraint
+      const trimmedTitle = (typeof title === "string" ? title : "").trim();
+      const trimmedDesc = (typeof description === "string" ? description : "").trim();
+      if (!trimmedTitle || trimmedTitle.length > 100) {
+        return res.status(400).json({ error: "Upload rejected: Title is required (1-100 characters)." });
+      }
+      if (trimmedDesc.length > 800) {
+        return res.status(400).json({ error: "Upload rejected: Description must not exceed 800 characters." });
+      }
+
+      const { isSafeWord } = await import("./src/lib/moderation.js");
+      if (!isSafeWord(trimmedTitle) || !isSafeWord(trimmedDesc)) {
+        return res.status(400).json({ error: "Upload rejected: Inappropriate content detected in title or description." });
       }
 
       // 3. Parse and Validate Tags Constraints
@@ -2018,13 +2737,13 @@ async function startServer() {
         rawTags = tags.split(",").map(t => t.trim());
       }
 
-      // Filter out empty tag elements
+      // Filter out empty tag elements & moderate
       const cleanRawTags = rawTags
-        .map(t => (t || "").trim())
-        .filter(t => t.length > 0);
+        .map(t => (typeof t === "string" ? t : "").trim().slice(0, 30))
+        .filter(t => t.length > 0 && isSafeWord(t));
 
       if (cleanRawTags.length < 2) {
-        return res.status(400).json({ error: "Upload rejected: Less than 2 tags provided. At least 2 tags are required." });
+        return res.status(400).json({ error: "Upload rejected: At least 2 valid safe tags are required." });
       }
       if (cleanRawTags.length > 10) {
         return res.status(400).json({ error: "Upload rejected: More than 10 tags provided. A maximum of 10 tags are allowed." });
@@ -2192,7 +2911,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // Block any accidental exposure of server files, source maps, or dotfile probes (except /.well-known/)
+    app.use((req, res, next) => {
+      const lowerPath = req.path.toLowerCase();
+      if (
+        lowerPath.endsWith(".map") ||
+        lowerPath.includes("server.cjs") ||
+        lowerPath.includes("server.ts") ||
+        (lowerPath.startsWith("/.") && !lowerPath.startsWith("/.well-known/"))
+      ) {
+        return res.status(404).end();
+      }
+      return next();
+    });
+    app.use(express.static(distPath, { dotfiles: "deny" }));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });

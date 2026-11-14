@@ -198,10 +198,12 @@ export default function App() {
   const settingsNavHistoryRef = useRef<any[]>(['main']);
   const isSettingsOpenRef = useRef(false);
 
-  // Authentication states
+  // Authentication states (fail closed until Firebase Auth + backend verify-session confirm identity)
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [authSessionError, setAuthSessionError] = useState<string | null>(null);
   const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+  const hasInitialAdminRoutedRef = useRef(false);
 
   // Modals management
   const [selectedPin, setSelectedPin] = useState<Pin | null>(null);
@@ -400,7 +402,7 @@ export default function App() {
       const signals = getLocalSignals();
       const excludeIds = currentPins.map(p => p.id);
       
-      const response = await fetch('/api/user-interest', {
+      const response = await fetch(getApiUrl('/api/user-interest'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -442,7 +444,7 @@ export default function App() {
     console.log('[Smart Feed Cache] Preparing recommended feed for next launch in the background...');
     try {
       const signals = getLocalSignals();
-      const response = await fetch('/api/user-interest', {
+      const response = await fetch(getApiUrl('/api/user-interest'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -900,28 +902,12 @@ export default function App() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, [activeTab, lastVisibleDoc, isLoadingMore, hasMore, visiblePinsCount, pins, prefetchNextPosts, trackUserSignal]);
 
-  // Load initial currentUser from localStorage (for mobile app persistence across app shutdowns)
+  // Enforce clean fail-closed startup when Firebase is unconfigured
   useEffect(() => {
     if (!isRealFirebase) {
       localStorage.removeItem('sumora_user');
       setCurrentUser(null);
       setIsAuthLoaded(true);
-      return;
-    }
-    const savedUser = localStorage.getItem('sumora_user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        if (parsed && (parsed.isMock || parsed.uid === 'mock-uid')) {
-          localStorage.removeItem('sumora_user');
-          console.log("Purged legacy mock session from localStorage.");
-        } else {
-          setCurrentUser(parsed);
-          console.log("Restored persisted user session from localStorage:", parsed.email);
-        }
-      } catch (err) {
-        console.error("Failed to parse persisted local user session:", err);
-      }
     }
   }, [isRealFirebase]);
 
@@ -1232,7 +1218,7 @@ export default function App() {
       try {
         setIsLoadingMore(true);
         const signals = getLocalSignals();
-        const response = await fetch('/api/user-interest', {
+        const response = await fetch(getApiUrl('/api/user-interest'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1660,150 +1646,103 @@ export default function App() {
     };
   }, [currentUser, isRealFirebase, db]);
 
-  // 3. Real Firebase Authentication listener with Admin Access role check & automatic user validation checking
+  // 3. Real Firebase Authentication listener with strict backend session & admin role verification (zero bypass)
   useEffect(() => {
-    let unsubscribeAdmin: (() => void) | null = null;
-
     if (isRealFirebase && auth) {
+      let settled = false;
+      const bootTimeout = setTimeout(() => {
+        if (!settled) {
+          console.warn('[Auth Boot] Timeout waiting for auth/session check, proceeding to Auth screen.');
+          setIsAuthLoaded(true);
+        }
+      }, 10000);
+
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-        setIsAuthLoaded(true);
-        console.log("[Auth] Firebase Auth state changed:", firebaseUser ? `User ID ${firebaseUser.uid}` : "No user");
-        window.dispatchEvent(new CustomEvent('runtime-trace', { detail: `onAuthStateChanged: ${firebaseUser ? firebaseUser.uid : 'null'}` }));
-        // Clean up previous admin listener if any
-        if (unsubscribeAdmin) {
-          unsubscribeAdmin();
-          unsubscribeAdmin = null;
+        settled = true;
+        clearTimeout(bootTimeout);
+        if (!firebaseUser) {
+          localStorage.removeItem('sumora_user');
+          hasInitialAdminRoutedRef.current = false;
+          setAutoOpenAdmin(false);
+          setCurrentUser(null);
+          setPermissionError(null);
+          if (activeTabRef.current === 'upload' || activeTabRef.current === 'profile') {
+            setActiveTab('home');
+          }
+          setIsAuthLoaded(true);
+          return;
         }
 
-        if (firebaseUser) {
+        try {
           const cachedToken = localStorage.getItem('sumora_fcm_token') || null;
-
-          if (db) {
-            try {
-              // Sync/Create User ref in Firestore users/{uid}
-              const userRef = doc(db, 'users', firebaseUser.uid);
-              const userSnap = await getDoc(userRef);
-              
-              let requiresUsernameSetup = false;
-
-              if (!userSnap.exists()) {
-                console.warn("[Auth] User document not found in Firestore. Recreating it to restore user collection data...");
-                // Recreate the missing user document
-                const defaultUsername = firebaseUser.displayName ? firebaseUser.displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '') + Math.floor(Math.random() * 1000) : "user_" + Math.floor(Math.random() * 100000);
-                
-                const newUserDoc = {
-                  uid: firebaseUser.uid,
-                  username: defaultUsername,
-                  email: firebaseUser.email,
-                  emailVerified: firebaseUser.emailVerified || true,
-                  displayName: firebaseUser.displayName || defaultUsername,
-                  photoURL: firebaseUser.photoURL || "",
-                  bio: "",
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                  lastLoginAt: serverTimestamp(),
-                  accountStatus: "active",
-                  hasSetCustomUsername: true,
-                  fcmToken: cachedToken || null,
-                  fcmTokenUpdatedAt: cachedToken ? serverTimestamp() : null,
-                  loginProvider: "restored"
-                };
-                
-                await setDoc(userRef, newUserDoc);
-                console.log("[Auth] Restored user document in users collection.");
-                
-                // Set username mapping just in case
-                const usernameRef = doc(db, 'usernames', defaultUsername);
-                await setDoc(usernameRef, { uid: firebaseUser.uid }, { merge: true });
-                
-                if (cachedToken) {
-                  await syncFcmTokenWithUser(firebaseUser.uid);
-                }
-              } else {
-                console.log("[Auth] Firestore user verified - doc already exists in users/{uid} collection for:", firebaseUser.uid);
-                
-                const userData = userSnap.data();
-                if (!userData.username || userData.hasSetCustomUsername === false) {
-                  requiresUsernameSetup = true;
-                }
-                
-                if (cachedToken) {
-                  await syncFcmTokenWithUser(firebaseUser.uid);
-                  console.log("User FCM Token synced into existing users/{uid} document and fcm_tokens/{token} directly during login/startup.");
-                }
-              }
-
-              if (requiresUsernameSetup) {
-                console.log("Username setup required but modal removed");
-              }
-            } catch (err: any) {
-              console.log('Firestore administrative collection check bypassed silently for uid:', firebaseUser.uid, err?.message);
-            }
+          if (cachedToken) {
+            await syncFcmTokenWithUser(firebaseUser.uid).catch(() => {});
           }
 
-          let isAdmin = false;
-          let isSuperAdmin = false;
+          const token = await firebaseUser.getIdToken(true);
+          const sessionRes = await fetch(getApiUrl('/api/auth/verify-session'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
 
-          // Verify Admin Access via secure backend API
-          try {
-             const token = await firebaseUser.getIdToken();
-             const res = await fetch(`${getApiUrl('/api/auth/verify-admin')}`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
-             });
-             if (res.ok) {
-                const data = await res.json();
-                isAdmin = data.isAdmin;
-                isSuperAdmin = data.isSuperAdmin;
-             } else {
-                const errorData = await res.json().catch(() => ({}));
-                console.warn(`[Admin Verification] Server returned ${res.status}:`, errorData);
-             }
-          } catch (err: any) {
-             console.error("[Admin Verification] Error occurred. Stack trace:\n", err.stack || err);
+          if (!sessionRes.ok) {
+            const errJson = await sessionRes.json().catch(() => ({}));
+            console.warn(`[Session Check] Rejected (${sessionRes.status}). Signing out immediately.`);
+            setAuthSessionError(errJson?.error || `Session verification failed (${sessionRes.status}). Please sign in again.`);
+            await signOut(auth).catch(() => {});
+            localStorage.removeItem('sumora_user');
+            hasInitialAdminRoutedRef.current = false;
+            setAutoOpenAdmin(false);
+            setCurrentUser(null);
+            setIsAuthLoaded(true);
+            return;
           }
+
+          setAuthSessionError(null);
+          const sessionData = await sessionRes.json();
+          const verifiedIsAdmin = sessionData?.isAdmin === true;
+          const verifiedIsSuperAdmin = sessionData?.isSuperAdmin === true;
 
           const userObj: User = {
-            uid: firebaseUser.uid,
-            displayName: firebaseUser.displayName,
-            email: firebaseUser.email,
-            photoURL: firebaseUser.photoURL,
-            isAdmin,
-            isSuperAdmin
+            uid: sessionData.uid || firebaseUser.uid,
+            displayName: sessionData.displayName || sessionData.username || firebaseUser.displayName,
+            email: sessionData.email || firebaseUser.email,
+            photoURL: sessionData.photoURL || firebaseUser.photoURL,
+            isAdmin: verifiedIsAdmin,
+            isSuperAdmin: verifiedIsSuperAdmin
           };
+
+          // Store minimal non-privileged hint only for notification sync; role/auth always verified from server
+          localStorage.setItem('sumora_user', JSON.stringify({ uid: userObj.uid }));
           setCurrentUser(userObj);
-          localStorage.setItem('sumora_user', JSON.stringify(userObj));
-          
+
+          // Route designated admin directly into Admin Control Center on login / initial verified session
+          if (verifiedIsAdmin && !hasInitialAdminRoutedRef.current) {
+            hasInitialAdminRoutedRef.current = true;
+            setAutoOpenAdmin(true);
+            setActiveTab('profile');
+          }
+
           if (Capacitor.isNativePlatform()) {
-            console.log("[PushNotifications] Google login detected on native Android. Generating FCM token now...");
             requestPushPermissionAndRegister();
-            // Secure fallback: Sync existing/cached FCM token immediately with the new user ID
-            syncFcmTokenWithUser(firebaseUser.uid);
+            syncFcmTokenWithUser(userObj.uid);
           } else {
-            // Securely sync the user's existing FCM Token to their Firestore document upon login
-            syncFcmTokenWithUser(firebaseUser.uid);
+            syncFcmTokenWithUser(userObj.uid);
           }
-        } else {
-          // Keep persistent custom session if on mobile APK or if there is a valid user restored from localStorage on web.
-          // This prevents premature logout / redirection to auth screen on refresh due to Firebase Auth delay.
-          const savedUser = localStorage.getItem('sumora_user');
-          if (!isMobileApk && !savedUser) {
-            console.log("onAuthStateChanged triggered null user on web - clearing session.");
-            setCurrentUser(null);
-            setPermissionError(null);
-            if (activeTabRef.current === 'upload') {
-              setActiveTab('home');
-            }
-          } else {
-            console.log("onAuthStateChanged triggered null - preserving synced session.");
-          }
+        } catch (err: any) {
+          console.error("[Auth Verification] Failed closed:", err?.message || err);
+          setAuthSessionError(err?.message || "Unable to verify session with server. Please try logging in again.");
+          await signOut(auth).catch(() => {});
+          localStorage.removeItem('sumora_user');
+          setCurrentUser(null);
+        } finally {
+          setIsAuthLoaded(true);
         }
       });
       return () => {
+        clearTimeout(bootTimeout);
         unsubscribe();
-        if (unsubscribeAdmin) {
-          unsubscribeAdmin();
-        }
       };
     }
   }, []);
@@ -1982,8 +1921,9 @@ export default function App() {
     if (isRealFirebase && db && currentUser && currentUser.isAdmin) {
       try {
         const token = await auth.currentUser?.getIdToken();
-        const res = await fetch(`${getApiUrl().replace(/\/$/, '')}/api/admin/create-pin`, {
+        const res = await fetch(getApiUrl('/api/admin/create-pin'), {
            method: 'POST',
+           credentials: 'include',
            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
            body: JSON.stringify({ newPin })
         });
@@ -2095,10 +2035,12 @@ export default function App() {
       }
 
       console.log("[Background Upload] Uploading image to Cloudinary...");
+      const uploadToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
       const response = await fetch(getApiUrl('/api/upload-to-cloudinary'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(uploadToken ? { 'Authorization': `Bearer ${uploadToken}` } : {})
         },
         body: JSON.stringify({ fileData: fileDataToSend }),
       });
@@ -2246,39 +2188,20 @@ export default function App() {
     }
   };
 
-  // 7. Login/Logout triggers
+  // 7. Login/Logout triggers (Never trust client-supplied isAdmin flags; always preserve server-verified state)
   const handleLoginUser = async (user: User) => {
-    if (isRealFirebase && db && user) {
-      let isAdminValue = user.isAdmin || false;
-      let isSuperAdminValue = user.isSuperAdmin || false;
-      try {
-        // Sync user document
-        const userRef = doc(db, 'users', user.uid);
-        const userSnap = await getDoc(userRef);
-
-        if (!userSnap.exists()) {
-          console.error("User doc not found in handleLoginUser for:", user.uid);
-        } else {
-          console.log("User Verified - doc already exists in users/{uid} collection for:", user.uid);
-          // Update photo and email if they changed from Google
-          const updates: any = {};
-          if (user.photoURL && userSnap.data().photoURL !== user.photoURL) {
-            updates.photoURL = user.photoURL;
-          }
-          if (user.email && userSnap.data().email !== user.email) {
-            updates.email = user.email;
-          }
-          if (Object.keys(updates).length > 0) {
-            await setDoc(userRef, updates, { merge: true });
-          }
-        }
-
-      } catch (err: any) {
-        console.error('Firestore user login configuration check failed:', err?.message);
-      }
-      setCurrentUser({ ...user, isAdmin: isAdminValue, isSuperAdmin: isSuperAdminValue });
+    if (isRealFirebase && db && auth?.currentUser && user && user.uid === auth.currentUser.uid) {
+      const preservedIsAdmin = currentUser?.uid === user.uid ? !!currentUser.isAdmin : false;
+      const preservedIsSuperAdmin = currentUser?.uid === user.uid ? !!currentUser.isSuperAdmin : false;
+      setCurrentUser({
+        uid: user.uid,
+        displayName: user.displayName,
+        email: user.email,
+        photoURL: user.photoURL,
+        isAdmin: preservedIsAdmin,
+        isSuperAdmin: preservedIsSuperAdmin
+      });
     } else {
-      console.error("Authentication rejected: Firebase must be fully configured to authorize sessions.");
       setCurrentUser(null);
     }
   };
@@ -2286,33 +2209,48 @@ export default function App() {
   const handleLogoutUser = async () => {
     if (isRealFirebase && auth) {
       try {
+        if (auth.currentUser) {
+          const token = await auth.currentUser.getIdToken().catch(() => null);
+          if (token) {
+            await fetch(getApiUrl('/api/auth/logout'), {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${token}` }
+            }).catch(() => {});
+          }
+        }
         await signOut(auth);
       } catch (err) {
         console.error('[Firebase Auth] Signout Failed:', err);
       }
     }
     localStorage.removeItem('sumora_user');
+    hasInitialAdminRoutedRef.current = false;
+    setAutoOpenAdmin(false);
     setCurrentUser(null);
     setPermissionError(null);
     setSavedPinIds([]);
     setUserLikes({});
-    if (activeTabRef.current === 'upload') {
+    if (activeTabRef.current === 'upload' || activeTabRef.current === 'profile') {
       setActiveTab('home');
     }
   };
 
-  const handleDeleteAccountUser = async () => {
+  const handleDeleteAccountUser = async (params?: { password?: string; confirmText?: string }) => {
     if (!currentUser) return;
 
     try {
       if (isRealFirebase && db && auth?.currentUser) {
         const idToken = await auth.currentUser.getIdToken(true);
-        const response = await fetch('/api/user/delete-account-completely', {
+        const response = await fetch(getApiUrl('/api/user/delete-account-completely'), {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${idToken}`,
             'Content-Type': 'application/json'
-          }
+          },
+          body: JSON.stringify({
+            password: params?.password || '',
+            confirmText: params?.confirmText || ''
+          })
         });
 
         if (!response.ok) {
@@ -2320,8 +2258,7 @@ export default function App() {
           throw new Error(errData?.error || 'Failed to delete account completely on the backend.');
         }
 
-        console.log('[Delete Account] Backend data successfully purged.');
-        await auth.signOut();
+        await auth.signOut().catch(() => {});
       }
     } catch (err: any) {
       console.error('[Delete Account] Failed to delete account completely:', err);
@@ -2329,18 +2266,16 @@ export default function App() {
       if (String(err).includes('requires-recent-login') || err?.code === 'auth/requires-recent-login') {
         friendlyMessage = "For security reasons, this sensitive action requires a recent login. Please log out and back in, then try again.";
       }
-      alert(friendlyMessage);
-      return; // Stop flow and prevent local purge
+      throw new Error(friendlyMessage);
     }
 
-    // Perform final client-side purge only if backend deletion succeeds
+    localStorage.removeItem('sumora_user');
     setCurrentUser(null);
     setPermissionError(null);
     setSavedPinIds([]);
     setUserLikes({});
     setIsSettingsOpen(false);
-    
-    // Also clear all client-side local storages
+
     localStorage.removeItem('sumora_cached_feed');
     localStorage.removeItem('sumora_user_signals');
     localStorage.removeItem('sumora_deleted_pin_ids');
@@ -2568,6 +2503,9 @@ export default function App() {
 
   const handleSplashComplete = async () => {
     setShowSplash(false);
+    if (Capacitor.isNativePlatform()) {
+      requestPushPermissionAndRegister();
+    }
   };
 
   const docSection = getDocSectionFromUrl(currentPath, urlHash);
@@ -2726,7 +2664,8 @@ export default function App() {
   }
 
   if (!currentUser) {
-    return <AuthScreen onLoginSuccess={(data) => {
+    return <AuthScreen authSessionError={authSessionError} onLoginSuccess={(data) => {
+      setAuthSessionError(null);
       if (data?.isAdmin) {
         setAutoOpenAdmin(true);
         setActiveTab('profile');
@@ -2826,7 +2765,7 @@ export default function App() {
               <button
                 onClick={() => {
                   if (!currentUser) {
-                    alert('Please configure session or Sign-In inside the Profile section to create custom Pins!');
+                    setAuthSessionError('Please sign in inside the Profile section to create custom Pins.');
                     handleNavigateTab('profile');
                   } else {
                     handleOpenAddModal();
@@ -3229,7 +3168,7 @@ export default function App() {
                 const matchedPin = pins.find(p => p.id === inAppToast.postId);
                 if (matchedPin) {
                   setSelectedPin(matchedPin);
-                  setPinHistory([matchedPin]);
+                  setPinHistory([{ pin: matchedPin, scrollTop: 0 }]);
                 } else {
                   // Fallback: manually fetch and trigger open
                   const dummyPin: Pin = {
@@ -3247,7 +3186,7 @@ export default function App() {
                     createdAt: new Date().toISOString()
                   };
                   setSelectedPin(dummyPin);
-                  setPinHistory([dummyPin]);
+                  setPinHistory([{ pin: dummyPin, scrollTop: 0 }]);
                 }
               }
               setInAppToast(null);

@@ -96,13 +96,14 @@ export default function UploadTab({
 
   // Handle local file selection (Only 1 image, no videos!)
   const handleFileChange = async (file: File) => {
+    setErrorMsg(null);
     if (!file.type.startsWith('image/')) {
-      alert("Invalid image file. Please choose an image from your gallery.");
+      setErrorMsg("Invalid image file. Please choose an image from your gallery.");
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) {
-      alert("Image is too large. Please select an image under 10MB to maintain optimal app speed.");
+      setErrorMsg("Image is too large. Please select an image under 10MB to maintain optimal app speed.");
       return;
     }
     

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Heart, Send, Check, Bookmark, MoreHorizontal, Edit2, Trash2, X, Download } from 'lucide-react';
 import { Share } from '@capacitor/share';
+import { Browser } from '@capacitor/browser';
+import { Capacitor } from '@capacitor/core';
 import { Pin, Comment } from '../types';
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
@@ -88,8 +90,8 @@ export default function PinDetailModal({
   const handleOpenInApp = () => {
     const isAndroid = /Android/i.test(navigator.userAgent);
     if (isAndroid) {
-      // Standard intent format looking for com.sumora.app on Android
-      const intentUrl = `intent://open?pin=${pin.id}#Intent;scheme=sumora;package=com.sumora.app;S.browser_fallback_url=${encodeURIComponent(window.location.href)};end;`;
+      // Android intent format for Sumora package
+      const intentUrl = `intent://open?pin=${pin.id}#Intent;scheme=sumora;package=in.vedoworld.sumora;S.browser_fallback_url=${encodeURIComponent(window.location.href)};end;`;
       window.location.href = intentUrl;
     } else {
       // iOS / generic scheme
@@ -135,6 +137,25 @@ export default function PinDetailModal({
   const [editTitle, setEditTitle] = useState(pin.title);
   const [editDescription, setEditDescription] = useState(pin.description);
   const [editCategory, setEditCategory] = useState(pin.category);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const openExternalSafe = async (targetUrl: string) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Browser.open({ url: targetUrl });
+        return;
+      }
+      const anchor = document.createElement('a');
+      anchor.href = targetUrl;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } catch {
+      window.location.href = targetUrl;
+    }
+  };
 
   const [isZooming, setIsZooming] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -504,7 +525,7 @@ export default function PinDetailModal({
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
       console.error("Download failed:", err);
-      window.open(pin.imageUrl, '_blank');
+      await openExternalSafe(pin.imageUrl);
     }
   };
 
@@ -723,11 +744,17 @@ export default function PinDetailModal({
                 className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-3.5 py-2.5 text-xs text-zinc-150 focus:outline-hidden"
               />
             </div>
+            {editError && (
+              <div className="p-2.5 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs">
+                {editError}
+              </div>
+            )}
             <button
               onClick={async () => {
+                setEditError(null);
                 const { isSafeWord } = await import('../lib/moderation');
                 if (!isSafeWord(editTitle) || !isSafeWord(editCategory)) {
-                  alert("Your edits contain inappropriate content and cannot be saved.");
+                  setEditError("Your edits contain inappropriate content and cannot be saved.");
                   return;
                 }
                 onEditPin?.(pin.id, { title: editTitle, category: editCategory });
@@ -975,7 +1002,7 @@ export default function PinDetailModal({
                   onClick={() => {
                     const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`);
-                    window.open(`https://api.whatsapp.com/send?text=${textToSend}`, '_blank');
+                    openExternalSafe(`https://api.whatsapp.com/send?text=${textToSend}`);
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
                 >
@@ -993,7 +1020,7 @@ export default function PinDetailModal({
                   onClick={() => {
                     const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}`);
-                    window.open(`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${textToSend}`, '_blank');
+                    openExternalSafe(`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${textToSend}`);
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
                 >
@@ -1032,7 +1059,7 @@ export default function PinDetailModal({
                   type="button"
                   onClick={() => {
                     const shareUrl = getShareUrl();
-                    window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank');
+                    openExternalSafe(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`);
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
                 >
@@ -1075,7 +1102,7 @@ export default function PinDetailModal({
                 <button
                   type="button"
                   onClick={() => {
-                    window.open(`https://www.snaptubeapp.com/`, '_blank');
+                    openExternalSafe(`https://www.snaptubeapp.com/`);
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
                 >
@@ -1095,7 +1122,7 @@ export default function PinDetailModal({
                   onClick={() => {
                     const shareUrl = getShareUrl();
                     const textToSend = encodeURIComponent(`✨ Discover on Sumora\n\n📌 ${pin.title}\n\n🔗 ${shareUrl}`);
-                    window.open(`mailto:?subject=Sumora Inspiration Curation&body=${textToSend}`);
+                    window.location.href = `mailto:?subject=Sumora Inspiration Curation&body=${textToSend}`;
                   }}
                   className="flex flex-col items-center gap-2 group cursor-pointer"
                 >

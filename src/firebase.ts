@@ -11,52 +11,6 @@ function cleanValue(val: any): string {
   return str.replace(/^['"\s]+|['"\s]+$/g, '').trim();
 }
 
-// Helper to check for custom config saved in localStorage
-export function getSavedCustomConfig(): any | null {
-  try {
-    const saved = localStorage.getItem('sumora_firebase_config');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed.apiKey && parsed.projectId) {
-        return {
-          apiKey: cleanValue(parsed.apiKey),
-          projectId: cleanValue(parsed.projectId),
-          authDomain: cleanValue(parsed.authDomain),
-          storageBucket: cleanValue(parsed.storageBucket),
-          messagingSenderId: cleanValue(parsed.messagingSenderId),
-          appId: cleanValue(parsed.appId),
-          measurementId: cleanValue(parsed.measurementId)
-        };
-      }
-    }
-  } catch (e) {
-    console.error('Error loading custom firebase config:', e);
-  }
-  return null;
-}
-
-export function saveCustomConfig(config: any) {
-  try {
-    const cleanedConfig = {
-      apiKey: cleanValue(config.apiKey),
-      projectId: cleanValue(config.projectId),
-      authDomain: cleanValue(config.authDomain),
-      storageBucket: cleanValue(config.storageBucket),
-      messagingSenderId: cleanValue(config.messagingSenderId),
-      appId: cleanValue(config.appId),
-      measurementId: cleanValue(config.measurementId)
-    };
-    localStorage.setItem('sumora_firebase_config', JSON.stringify(cleanedConfig));
-  } catch (e) {
-    console.error('Error saving custom firebase config:', e);
-  }
-}
-
-export function deleteCustomConfig() {
-  localStorage.removeItem('sumora_firebase_config');
-}
-
-// Dynamically select configuration with Environment Variables taking absolute precedence
 function maskSecret(val: string): string {
   if (!val) return 'EMPTY / UNDEFINED';
   if (val.length <= 8) return '***';
@@ -64,23 +18,10 @@ function maskSecret(val: string): string {
 }
 
 function getActiveConfig(): any {
-  const saved = getSavedCustomConfig();
-  if (saved) {
-    console.log('Firebase: Using custom configuration loaded from localStorage.');
-    return saved;
-  }
-
   const apiKeyEnv = import.meta.env.VITE_FIREBASE_API_KEY;
   const projectIdEnv = import.meta.env.VITE_FIREBASE_PROJECT_ID;
 
-  // Let's print build-time/environment diagnostics (masked)
-  console.log('[FIREBASE AUDIT] Checking env variables presence:');
-  console.log(' - VITE_FIREBASE_API_KEY exists:', apiKeyEnv ? 'YES' : 'NO', `(Value: ${maskSecret(apiKeyEnv)})`);
-  console.log(' - VITE_FIREBASE_PROJECT_ID exists:', projectIdEnv ? 'YES' : 'NO', `(Value: ${cleanValue(projectIdEnv)})`);
-  console.log(' - VITE_FIREBASE_AUTH_DOMAIN exists:', import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ? 'YES' : 'NO', `(Value: ${cleanValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN)})`);
-
-  if (apiKeyEnv && cleanValue(apiKeyEnv) !== '') {
-    console.log('Firebase: Using configuration loaded from environment variables (Secrets panel).');
+  if (apiKeyEnv && cleanValue(apiKeyEnv) !== '' && projectIdEnv && cleanValue(projectIdEnv) !== '') {
     return {
       apiKey: cleanValue(apiKeyEnv),
       authDomain: cleanValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN),
@@ -92,13 +33,7 @@ function getActiveConfig(): any {
     };
   }
 
-  console.log('Firebase: Falling back to config file.');
   if (firebaseConfig) {
-    console.log('[FIREBASE AUDIT] Checking config file keys (masked):');
-    console.log(' - firebaseConfig.apiKey exists:', firebaseConfig.apiKey ? 'YES' : 'NO', `(Value: ${maskSecret(firebaseConfig.apiKey)})`);
-    console.log(' - firebaseConfig.projectId exists:', firebaseConfig.projectId ? 'YES' : 'NO', `(Value: ${cleanValue(firebaseConfig.projectId)})`);
-    console.log(' - firebaseConfig.authDomain exists:', firebaseConfig.authDomain ? 'YES' : 'NO', `(Value: ${cleanValue(firebaseConfig.authDomain)})`);
-    
     return {
       apiKey: cleanValue(firebaseConfig.apiKey),
       authDomain: cleanValue(firebaseConfig.authDomain),

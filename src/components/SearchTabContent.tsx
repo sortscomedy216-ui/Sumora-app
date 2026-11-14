@@ -5,7 +5,7 @@ import { Pin } from '../types';
 import PinCard from './PinCard';
 import StableMasonryGrid from './StableMasonryGrid';
 import { db, isRealFirebase } from '../firebase';
-import { getCloudinaryThumbnailUrl } from '../utils/cloudinary';
+import { getThumbnailUrl } from '../utils/thumbnail';
 import { collection, query, getDocs, where, limit, orderBy } from 'firebase/firestore';
 
 interface SearchTabContentProps {
@@ -165,7 +165,7 @@ export default function SearchTabContent({
               title: data.title || '',
               description: data.caption || data.description || '',
               imageUrl,
-              thumbnailUrl: data.thumbnailUrl || getCloudinaryThumbnailUrl(imageUrl),
+              thumbnailUrl: data.thumbnailUrl || getThumbnailUrl(imageUrl),
               category: data.category || 'All',
               tags: data.tags || [],
               likesCount: data.likesCount || 0,
@@ -388,7 +388,7 @@ export default function SearchTabContent({
                     <button
                       key={tag}
                       onClick={() => setInputValue(tag)}
-                      className="px-4 py-2 hover:scale-105 border border-zinc-850 bg-zinc-90 w-auto hover:bg-zinc-850 hover:border-zinc-700 text-zinc-350 hover:text-zinc-100 rounded-full text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5"
+                      className="px-4 py-2 hover:scale-105 border border-zinc-850 bg-zinc-900 w-auto hover:bg-zinc-850 hover:border-zinc-700 text-zinc-350 hover:text-zinc-100 rounded-full text-xs font-semibold cursor-pointer transition-all flex items-center gap-1.5"
                     >
                       <span>#</span>
                       <span>{tag}</span>

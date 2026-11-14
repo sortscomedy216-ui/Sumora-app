@@ -3,14 +3,14 @@ import { motion, AnimatePresence } from 'motion/react';
 import { LogIn, LogOut, Plus, Bookmark, Image as ImageIcon, Heart, Chrome, Key, ShieldCheck, Check, AlertCircle, X, Edit2, User as UserIcon, Mail, Lock, Trash2, Sparkles, ArrowLeft, Bell, Send, FileText, Save, Globe, ChevronRight, RefreshCw } from 'lucide-react';
 import { Pin, User } from '../types';
 import { isRealFirebase, auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { signOut, updateProfile } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
 import { Browser } from '@capacitor/browser';
 
 import { doc, getDoc, getDocs, setDoc, collection, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc } from 'firebase/firestore';
 import SumoraLogo from './SumoraLogo';
 import StableMasonryGrid from './StableMasonryGrid';
 import CachedImage from './CachedImage';
-import { getCloudinaryThumbnailUrl } from '../utils/cloudinary';
+import { getThumbnailUrl } from '../utils/thumbnail';
 import { getApiUrl } from '../utils/api';
 
 
@@ -76,6 +76,8 @@ export default function ProfileTab({
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminNotification, setAdminNotification] = useState<string | null>(null);
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [avatarLetterInput, setAvatarLetterInput] = useState('');
 
   useEffect(() => {
     if (autoOpenAdmin && currentUser?.isAdmin) {
@@ -677,7 +679,7 @@ export default function ProfileTab({
         const newPin: Pin = {
           id: `custom-pin-${Date.now()}`,
           imageUrl: upload.imageUrl,
-          thumbnailUrl: upload.thumbnailUrl || getCloudinaryThumbnailUrl(upload.imageUrl || ''),
+          thumbnailUrl: upload.thumbnailUrl || getThumbnailUrl(upload.imageUrl || ''),
           title: upload.title,
           description: upload.description,
           category: upload.category || 'All',
@@ -754,8 +756,8 @@ export default function ProfileTab({
     if (currentUser) {
       setTempUsername(dbUserProfile?.username || currentUser.displayName?.toLowerCase().replace(/[^a-z0-9_.]/g, '') || '');
       
-      // Auto-open username edit mode if displayName is missing or is marked false in dbUserProfile (meaning a brand new user who needs customization)
-      if (!currentUser.displayName || (dbUserProfile && dbUserProfile.hasSetCustomUsername === false)) {
+      // Auto-open username edit mode only for non-admin accounts that lack a custom username
+      if (!currentUser.isAdmin && (!currentUser.displayName || (dbUserProfile && dbUserProfile.hasSetCustomUsername === false))) {
         setIsEditingUsername(true);
       }
     }
@@ -792,80 +794,28 @@ export default function ProfileTab({
   };
 
   const handleLogoutAction = async () => {
-    if (currentUser && isRealFirebase && auth) {
-      try {
-        await signOut(auth);
-      } catch (e) {
-        console.error('Error signing out:', e);
-      }
-    }
-    localStorage.removeItem('sumora_user');
-    onLogout();
+    await onLogout();
   };
 
-  const handleSaveProfile = async (newUsername: string, bioVal: string) => {
-    const sanitizedUsername = newUsername.trim().toLowerCase().replace(/[^a-z0-9_.]/g, '');
-    if (!sanitizedUsername) {
-      setUsernameMessage("Username cannot be empty!");
-      return;
-    }
-    if (sanitizedUsername.length < 3) {
-      setUsernameMessage("Username must be at least 3 characters.");
-      return;
-    }
-
+  const handleSaveProfile = async (_newUsername: string, bioVal: string) => {
     setIsSavingUsername(true);
     setUsernameMessage(null);
 
     try {
+      const existingUsername = dbUserProfile?.username || currentUser?.displayName || '';
       if (isRealFirebase && db && currentUser) {
         const userRef = doc(db, 'users', currentUser.uid);
-
-        // Handle checking username availability if it changed
-        if (sanitizedUsername !== dbUserProfile?.username) {
-          const usernamesRef = collection(db, 'usernames');
-          const q = query(usernamesRef, where('username', '==', sanitizedUsername));
-          const querySnapshot = await getDocs(q);
-          if (!querySnapshot.empty) {
-            setUsernameMessage("Username is already taken.");
-            setIsSavingUsername(false);
-            return;
-          } else {
-            // Delete old username mapping
-            if (dbUserProfile?.username) {
-              const oldUsernameRef = doc(db, 'usernames', dbUserProfile.username);
-              await deleteDoc(oldUsernameRef).catch(() => {});
-            }
-            // Set new username mapping
-            const newUsernameRef = doc(db, 'usernames', sanitizedUsername);
-            await setDoc(newUsernameRef, { uid: currentUser.uid });
-          }
-        }
-
-        // Save username, name (set same as username so no nickname exists), bio, hasSetCustomUsername to users/{uid}
         await setDoc(userRef, {
-          name: sanitizedUsername, // No separate nickname exists, set identical to username
-          username: sanitizedUsername,
           bio: bioVal.trim(),
-          hasSetCustomUsername: true
+          updatedAt: serverTimestamp()
         }, { merge: true });
-        console.log("Successfully updated custom user profile inside users/{uid} in Firestore.");
       }
 
-      // Update active Firebase Auth display name if currentUser exists (e.g. on web)
-      if (isRealFirebase && auth && auth.currentUser) {
-        await updateProfile(auth.currentUser, {
-          displayName: sanitizedUsername
-        });
-      }
-
-      // Sync local state
       const updatedUser = {
         ...currentUser!,
-        displayName: sanitizedUsername
+        displayName: existingUsername
       };
-      // Save revised user back to localStorage for APK local persistence
-      localStorage.setItem('sumora_user', JSON.stringify(updatedUser));
+      localStorage.setItem('sumora_user', JSON.stringify({ uid: updatedUser.uid }));
       onLogin(updatedUser);
 
       setIsEditingUsername(false);
@@ -882,7 +832,7 @@ export default function ProfileTab({
   const handleAddNewCategoryConfirm = () => {
     const cleaned = newCategoryTyped.trim();
     if (!cleaned) {
-      alert("Please enter a category name!");
+      setAdminNotification("Please enter a category name!");
       return;
     }
     const formatted = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
@@ -926,18 +876,18 @@ export default function ProfileTab({
   const handlePublishPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pubImageUrl.trim() || !pubTitle.trim()) {
-      alert("Image URL and Title are required!");
+      setAdminNotification("Image URL and Title are required!");
       return;
     }
 
     if (!validateImageUrl(pubImageUrl)) {
-      alert("Validation Error: Please provide a valid direct image URL (extension .jpg, .jpeg, .png, .webp required)!");
+      setAdminNotification("Validation Error: Please provide a valid direct image URL (.jpg, .jpeg, .png, .webp)!");
       return;
     }
 
     const { isSafeWord } = await import('../lib/moderation');
     if (!isSafeWord(pubTitle) || !isSafeWord(pubCaption) || pubTags.split(',').some(tag => !isSafeWord(tag.trim()))) {
-      alert("Your post contains inappropriate content and cannot be published.");
+      setAdminNotification("Your post contains inappropriate content and cannot be published.");
       return;
     }
 
@@ -954,7 +904,7 @@ export default function ProfileTab({
       title: pubTitle.trim(),
       description: pubCaption.trim() || 'No caption description provided.',
       imageUrl: pubImageUrl.trim(),
-      thumbnailUrl: getCloudinaryThumbnailUrl(pubImageUrl.trim()),
+      thumbnailUrl: getThumbnailUrl(pubImageUrl.trim()),
       category: pubCategory,
       aspectRatio: 'aspect-[3/4]',
       likesCount: 0,
@@ -1051,13 +1001,13 @@ export default function ProfileTab({
             exit={{ opacity: 0 }}
             className="flex flex-col items-center justify-center text-center w-full max-w-sm mx-auto bg-zinc-900/60 p-6 rounded-3xl border border-zinc-800 shadow-2xl overflow-hidden"
           >
-            {/* SVG Logo and Brand name below it */}
+            {/* Brand typography */}
             <div className="flex flex-col items-center mb-6">
-              <SumoraLogo className="w-18 h-18 drop-shadow-xl mb-3" />
-              <h2 className="text-3xl font-extrabold tracking-tight font-sans text-white">
+              <SumoraLogo className="w-16 h-16 mb-3" />
+              <h2 className="text-3xl font-black tracking-tight font-sans text-white mb-1">
                 Sumora
               </h2>
-              <p className="text-zinc-400 text-[10px] max-w-xs mt-1.5 leading-relaxed font-sans">
+              <p className="text-zinc-400 text-xs max-w-xs mt-1 leading-relaxed font-sans">
                 Welcome! Sign in to view original curations, leave comments, and customize pins.
               </p>
             </div>
@@ -2039,7 +1989,7 @@ export default function ProfileTab({
                               <button
                                 onClick={() => {
                                   if (!editTitle.trim()) {
-                                    alert("Title cannot be empty!");
+                                    setAdminNotification("Title cannot be empty!");
                                     return;
                                   }
                                   if (onEditPin) {
@@ -2107,7 +2057,7 @@ export default function ProfileTab({
                                   setEditDesc(pin.description || '');
                                   setEditCategory(pin.category);
                                 }}
-                                className="px-3 py-1.5 rounded-full bg-zinc-90 w bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-350 font-bold text-[10px] uppercase cursor-pointer transition-all flex items-center gap-1"
+                                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-350 font-bold text-[10px] uppercase cursor-pointer transition-all flex items-center gap-1"
                               >
                                 <Edit2 className="w-3 h-3" />
                                 <span>Edit</span>
@@ -2118,7 +2068,7 @@ export default function ProfileTab({
                                     onDeletePin(pin.id);
                                     setAdminNotification(`Successfully removed Pin [ID: ${pin.id}] from feed.`);
                                   } else {
-                                    alert("Delete trigger missed.");
+                                    setAdminNotification("Delete trigger is currently unavailable.");
                                   }
                                 }}
                                 className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-white hover:text-black border border-zinc-800 text-zinc-300 font-bold text-[10px] uppercase cursor-pointer transition-all flex items-center gap-1"
@@ -2169,13 +2119,8 @@ export default function ProfileTab({
               <div 
                  className="relative group cursor-pointer shrink-0"
                  onClick={() => {
-                    const letter = prompt('Enter a single letter for your profile picture:');
-                    if (letter && letter.length === 1) {
-                       if (isRealFirebase && db && currentUser) {
-                           const userRef = doc(db, 'users', currentUser.uid);
-                           setDoc(userRef, { photoLetter: letter.toUpperCase() }, { merge: true });
-                       }
-                    }
+                    setAvatarLetterInput('');
+                    setShowAvatarPicker(prev => !prev);
                  }}
                  title="Tap to change profile letter"
               >
@@ -2190,6 +2135,45 @@ export default function ProfileTab({
                    <Plus className="w-4 h-4" />
                 </div>
               </div>
+
+              {showAvatarPicker && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={() => setShowAvatarPicker(false)}>
+                  <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 w-full max-w-xs space-y-3" onClick={(e) => e.stopPropagation()}>
+                    <p className="text-xs font-bold text-white">Choose Profile Avatar Letter</p>
+                    <input
+                      type="text"
+                      maxLength={1}
+                      value={avatarLetterInput}
+                      onChange={(e) => setAvatarLetterInput(e.target.value.replace(/[^a-zA-Z0-9]/g, '').slice(0, 1).toUpperCase())}
+                      placeholder="A"
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-center text-lg font-black text-white uppercase focus:outline-hidden focus:border-purple-500"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAvatarPicker(false)}
+                        className="flex-1 py-2 rounded-xl bg-zinc-800 text-zinc-300 text-xs font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const clean = avatarLetterInput.trim().toUpperCase();
+                          if (clean.length === 1 && isRealFirebase && db && currentUser) {
+                            const userRef = doc(db, 'users', currentUser.uid);
+                            await setDoc(userRef, { photoLetter: clean }, { merge: true }).catch(() => {});
+                          }
+                          setShowAvatarPicker(false);
+                        }}
+                        className="flex-1 py-2 rounded-xl bg-purple-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex gap-8 flex-1 justify-center text-center pr-4">
                  <div className="flex flex-col">
@@ -2258,13 +2242,14 @@ export default function ProfileTab({
                      
                      <div className="space-y-4">
                        <div>
-                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Username (must be available)</label>
+                         <label className="text-xs text-zinc-400 font-semibold block mb-1">Username (Permanent &amp; Read Only)</label>
                          <input 
                            type="text"
-                           value={tempUsername}
-                           onChange={(e) => setTempUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))}
-                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-zinc-500" 
+                           value={dbUserProfile?.username || tempUsername}
+                           readOnly
+                           className="w-full bg-zinc-900/50 border border-zinc-800 text-zinc-500 rounded-xl px-3.5 py-2.5 text-sm cursor-not-allowed" 
                          />
+                         <p className="text-[10px] text-zinc-500 mt-1">Your unique username is permanently reserved to your account.</p>
                        </div>
                        <div>
                          <label className="text-xs text-zinc-400 font-semibold block mb-1">Bio (Max 100 characters)</label>

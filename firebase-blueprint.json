@@ -20,11 +20,18 @@
         "uid": { "type": "string" },
         "name": { "type": "string" },
         "username": { "type": "string" },
+        "usernameLowercase": { "type": "string" },
         "email": { "type": "string" },
+        "emailLowercase": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "emailVerified": { "type": "boolean" },
+        "accountStatus": { "type": "string", "enum": ["active", "deactivated", "deleted"] },
         "photoURL": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "lastLoginAt": { "type": "string" },
+        "passwordUpdatedAt": { "type": "string" }
       },
-      "required": ["uid", "name", "username", "email", "photoURL", "createdAt"]
+      "required": ["uid", "username", "usernameLowercase", "email", "emailLowercase", "passwordHash", "emailVerified", "accountStatus", "createdAt"]
     },
     "Category": {
       "title": "Pin Category",
@@ -197,6 +204,21 @@
     "pages/{pageId}": {
       "schema": "Page",
       "description": "Administrative static page documents read by all users but modifiable only by authenticated administrators"
+    },
+    "usernames/{username}": {
+      "description": "Immutable atomic lock collection ensuring no two accounts ever claim the same username"
+    },
+    "otps/{email}": {
+      "description": "Secure temporary OTP records with expiration and rate-limit attempt counters managed exclusively by server-side Admin SDK"
+    },
+    "notifications/{notificationId}": {
+      "description": "System broadcast and in-app activity notifications created by server Admin SDK and subscribed by users"
+    },
+    "deleted_pins/{pinId}": {
+      "description": "Tombstone record of removed or deleted pins ensuring instant purge across all client feeds"
+    },
+    "tags/{tagName}": {
+      "description": "Aggregated tag statistics tracking search popularity and tag usage across all pins"
     }
   }
 }
