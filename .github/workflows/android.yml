@@ -91,8 +91,8 @@ jobs:
 
       - name: Verify Capacitor Android Project
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON || secrets.GOOGLE_SERVICES || vars.GOOGLE_SERVICES }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || vars.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -f "capacitor.config.json" ]; then
             npx cap init Sumora in.vedoworld.sumora --web-dir=dist
@@ -108,10 +108,10 @@ jobs:
 
           if [ ! -s "android/app/google-services.json" ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              echo "Writing android/app/google-services.json from GOOGLE_SERVICES_JSON secret..."
+              echo "Writing android/app/google-services.json from GitHub Secret/Variable..."
               printf "%s" "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              echo "Decoding android/app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret..."
+              echo "Decoding android/app/google-services.json from Base64 GitHub Secret/Variable..."
               printf "%s" "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/google-services.json
             fi
           fi
@@ -119,7 +119,7 @@ jobs:
           if [ ! -s "android/app/google-services.json" ]; then
             echo "ERROR: android/app/google-services.json is missing or empty in GitHub!"
             ls -la android/app/ || true
-            echo "Fix: Upload/push android/app/google-services.json to GitHub OR add GOOGLE_SERVICES_JSON secret in GitHub Actions."
+            echo "NOTE: If you added GOOGLE_SERVICES_JSON inside 'Settings -> Environments', move it to 'Settings -> Secrets and variables -> Actions -> Repository secrets' (or upload android/app/google-services.json directly to GitHub)."
             exit 1
           fi
 
