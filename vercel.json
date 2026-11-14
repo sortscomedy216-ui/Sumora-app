@@ -23,17 +23,19 @@
       "source": "/auth/google",
       "destination": "https://api.sumora.vedoworld.in/api/auth/google/login",
       "permanent": false
-    }
-  ],
-  "rewrites": [
+    },
     {
       "source": "/Sumora-v1.1.0-release.apk",
-      "destination": "/Sumora-v1.1.0-release.apk"
+      "destination": "https://github.com/sortscomedy216-ui/Sumora-app/releases/latest/download/Sumora-v1.1.0-release.apk",
+      "permanent": false
     },
     {
       "source": "/sumora.apk",
-      "destination": "/sumora.apk"
-    },
+      "destination": "https://github.com/sortscomedy216-ui/Sumora-app/releases/latest/download/Sumora-v1.1.0-release.apk",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
     {
       "source": "/((?!.*\\.(?:apk|png|jpg|jpeg|svg|ico|json|js|css|webp|txt)$).*)",
       "destination": "/index.html"

@@ -2895,7 +2895,7 @@ async function startServer() {
       return res.sendFile(localPublicPath);
     } else {
       // Backup fallback redirect so the download ALWAYS succeeds and never downloads an HTML file!
-      return res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/download/v1.0.0/Sumora-v1.1.0-release.apk");
+      return res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/latest/download/Sumora-v1.1.0-release.apk");
     }
   };
 

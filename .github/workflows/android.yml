@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Signed Android Release APK
 
 on:
   push:
@@ -103,6 +103,16 @@ jobs:
         run: |
           rm -rf dist/server.cjs dist/server.cjs.map dist/Sumora-*.apk dist/assets/aistudio
           npx cap sync android
+          if [ ! -s "android/app/src/main/assets/public/index.html" ]; then
+            echo "ERROR: Synced Android index.html is missing or empty!"
+            exit 1
+          fi
+          JS_COUNT=$(find android/app/src/main/assets/public/assets -name "*.js" -size +1k | wc -l)
+          if [ "$JS_COUNT" -lt 1 ]; then
+            echo "ERROR: Synced Android JS bundle is missing or empty!"
+            exit 1
+          fi
+          echo "Verified synced web bundle ($JS_COUNT JS bundle files)."
 
       - name: Clean and Generate Native Android Assets
         run: |
@@ -132,8 +142,10 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SUMORA_KEYSTORE_BASE64: ${{ secrets.SUMORA_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
         run: |
-          # Robust check for either secret
           FINAL_B64=""
           if [ ! -z "$KEYSTORE_BASE64" ]; then
             FINAL_B64="$KEYSTORE_BASE64"
@@ -142,21 +154,27 @@ jobs:
             FINAL_B64="$SUMORA_KEYSTORE_BASE64"
             echo "Using SUMORA_KEYSTORE secret (fallback)."
           fi
-          
-          if [ ! -z "$FINAL_B64" ]; then
-            echo "Decoding release keystore into android/app/sumora-release.jks..."
-            printf "%s" "$FINAL_B64" | tr -d '\n\r ' | base64 --decode > android/app/sumora-release.jks
-            if [ -f "android/app/sumora-release.jks" ]; then
-              echo "Keystore successfully decoded and placed at android/app/sumora-release.jks"
-              ls -l android/app/sumora-release.jks
-            else
-              echo "ERROR: Failed to write keystore file to android/app/sumora-release.jks"
-              exit 1
-            fi
-          else
+
+          if [ -z "$FINAL_B64" ]; then
             echo "ERROR: Neither KEYSTORE_BASE64 nor SUMORA_KEYSTORE secret is defined! Release signing is required."
             exit 1
           fi
+
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: KEYSTORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD secret is missing!"
+            exit 1
+          fi
+
+          echo "Decoding release keystore into android/app/sumora-release.jks..."
+          printf "%s" "$FINAL_B64" | tr -d '\n\r ' | base64 --decode > android/app/sumora-release.jks
+          if [ ! -s "android/app/sumora-release.jks" ]; then
+            echo "ERROR: Decoded keystore file android/app/sumora-release.jks is empty!"
+            exit 1
+          fi
+
+          echo "Verifying keystore integrity and alias..."
+          keytool -list -noprompt -keystore android/app/sumora-release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "Keystore verified cleanly."
 
       - name: Assemble Release APK / AAB using Gradle
         env:
@@ -171,40 +189,76 @@ jobs:
           chmod +x gradlew
           ./gradlew clean assembleRelease bundleRelease --no-build-cache
 
-      - name: Locate and Rename Artifacts
+      - name: Locate, Verify, and Rename Signed Artifacts
         run: |
           mkdir -p build-output
-          
-          # Release APK
-          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk build-output/Sumora-v1.1.0-release.apk
-            echo "Successfully prepared Sumora-v1.1.0-release.apk"
-          else
-            echo "Release APK not found! Checking alternative names..."
-            find android/app/build/outputs/apk/release/ -name "*.apk" -exec cp {} build-output/Sumora-v1.1.0-release.apk \;
-          fi
-          
-          # Release AAB (Android App Bundle)
-          if [ -f "android/app/build/outputs/bundle/release/app-release.aab" ]; then
-            cp android/app/build/outputs/bundle/release/app-release.aab build-output/Sumora-v1.1.0-release.aab
-            echo "Successfully prepared Sumora-v1.1.0-release.aab"
-          else
-            echo "Release AAB not found! Checking alternative names..."
-            find android/app/build/outputs/bundle/release/ -name "*.aab" -exec cp {} build-output/Sumora-v1.1.0-release.aab \;
+          echo "APK build outputs found:"
+          ls -lh android/app/build/outputs/apk/release/ || true
+
+          SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SIGNED_APK" ]; then
+            echo "ERROR: Signed app-release.apk was NOT produced! Refusing to ship an unsigned or empty APK."
+            exit 1
           fi
 
-      - name: Upload Release APK Artifact
+          cp "$SIGNED_APK" build-output/Sumora-v1.1.0-release.apk
+
+          APK_SIZE=$(stat -c%s build-output/Sumora-v1.1.0-release.apk)
+          echo "Release APK size: $APK_SIZE bytes"
+          if [ "$APK_SIZE" -lt 1000000 ]; then
+            echo "ERROR: Built APK is unexpectedly small ($APK_SIZE bytes)!"
+            exit 1
+          fi
+
+          echo "Testing APK ZIP structure..."
+          unzip -t build-output/Sumora-v1.1.0-release.apk > /dev/null
+          for required in "AndroidManifest.xml" "classes.dex" "resources.arsc" "assets/public/index.html"; do
+            if ! unzip -l build-output/Sumora-v1.1.0-release.apk | grep -q "$required"; then
+              echo "ERROR: Built APK is missing required entry: $required"
+              exit 1
+            fi
+          done
+
+          echo "Verifying APK signature with apksigner..."
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found in $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs build-output/Sumora-v1.1.0-release.apk
+
+          SIGNED_AAB="android/app/build/outputs/bundle/release/app-release.aab"
+          if [ -f "$SIGNED_AAB" ]; then
+            cp "$SIGNED_AAB" build-output/Sumora-v1.1.0-release.aab
+            ls -lh build-output/Sumora-v1.1.0-release.aab
+          else
+            echo "ERROR: Release AAB not found!"
+            exit 1
+          fi
+
+      - name: Upload Release APK Artifact (Unzip Before Installing)
         uses: actions/upload-artifact@v4
         with:
-          name: Sumora-v1.1.0-release.apk
+          name: Sumora-v1.1.0-release-APK-ZIP
           path: build-output/Sumora-v1.1.0-release.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
       - name: Upload Release AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Sumora-v1.1.0-release.aab
+          name: Sumora-v1.1.0-release-AAB-ZIP
           path: build-output/Sumora-v1.1.0-release.aab
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
+
+      - name: Publish Direct APK to GitHub Release (No ZIP Wrapper)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.1.0"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "${{ github.sha }}" --title "Sumora $TAG" --notes "Signed Sumora Android release APK (direct install, no ZIP)." --latest
+          fi
+          gh release upload "$TAG" build-output/Sumora-v1.1.0-release.apk build-output/Sumora-v1.1.0-release.aab --clobber
+          echo "Direct APK download ready at: https://github.com/${{ github.repository }}/releases/latest/download/Sumora-v1.1.0-release.apk"
