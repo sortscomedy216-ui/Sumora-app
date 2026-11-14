@@ -64,12 +64,9 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-36
-            build-tools;36.0.0
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Initialize Capacitor Android Project
         run: |
@@ -148,7 +145,7 @@ jobs:
           
           if [ ! -z "$FINAL_B64" ]; then
             echo "Decoding release keystore into android/app/sumora-release.jks..."
-            printf "%s" "$FINAL_B64" | base64 --decode > android/app/sumora-release.jks
+            printf "%s" "$FINAL_B64" | tr -d '\n\r ' | base64 --decode > android/app/sumora-release.jks
             if [ -f "android/app/sumora-release.jks" ]; then
               echo "Keystore successfully decoded and placed at android/app/sumora-release.jks"
               ls -l android/app/sumora-release.jks
