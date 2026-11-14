@@ -90,33 +90,59 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Verify Capacitor Android Project
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -f "capacitor.config.json" ]; then
             npx cap init Sumora in.vedoworld.sumora --web-dir=dist
           fi
 
-          if [ -d "android" ] && [ ! -f "android/build.gradle" ]; then
-            echo "Warning: android directory exists but is missing gradle build files. Reinitializing..."
-            if [ -f "android/app/google-services.json" ]; then
-              cp android/app/google-services.json temp-google-services.json
-            fi
-            rm -rf android
+          if [ ! -d "android" ] || [ ! -f "android/build.gradle" ] || [ ! -f "android/app/build.gradle" ]; then
+            echo "ERROR: The android/ native project folder is missing or incomplete in your GitHub repository!"
+            ls -la
+            ls -la android/ 2>/dev/null || true
+            echo "Please push the complete android/ folder from your workspace to GitHub (not just src/)."
+            exit 1
           fi
 
-          if [ ! -d "android" ]; then
-            echo "Adding Android platform via Capacitor..."
-            npx cap add android
-            if [ -f "temp-google-services.json" ]; then
-              mkdir -p android/app
-              mv temp-google-services.json android/app/google-services.json
+          if [ ! -s "android/app/google-services.json" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              echo "Writing android/app/google-services.json from GOOGLE_SERVICES_JSON secret..."
+              printf "%s" "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "Decoding android/app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret..."
+              printf "%s" "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/google-services.json
             fi
           fi
 
           if [ ! -s "android/app/google-services.json" ]; then
-            echo "ERROR: android/app/google-services.json is missing or empty! Push notifications and Google Play Services require it."
+            echo "ERROR: android/app/google-services.json is missing or empty in GitHub!"
+            ls -la android/app/ || true
+            echo "Fix: Upload/push android/app/google-services.json to GitHub OR add GOOGLE_SERVICES_JSON secret in GitHub Actions."
             exit 1
           fi
-          echo "Verified android/app/google-services.json is present."
+
+          node -e '
+            const gs = JSON.parse(require("fs").readFileSync("android/app/google-services.json", "utf8"));
+            const pkg = gs?.client?.[0]?.client_info?.android_client_info?.package_name;
+            if (pkg !== "in.vedoworld.sumora") {
+              console.error("ERROR: google-services.json package_name mismatch:", pkg);
+              process.exit(1);
+            }
+            console.log("Verified android/app/google-services.json for", pkg);
+          '
+
+          if ! grep -q "POST_NOTIFICATIONS" android/app/src/main/AndroidManifest.xml || ! grep -q 'android:scheme="in.vedoworld.sumora"' android/app/src/main/AndroidManifest.xml; then
+            echo "ERROR: android/app/src/main/AndroidManifest.xml is missing Sumora permissions or deep-link scheme!"
+            exit 1
+          fi
+
+          if ! grep -q "signingConfigs" android/app/build.gradle; then
+            echo "ERROR: android/app/build.gradle is missing release signingConfigs!"
+            exit 1
+          fi
+          echo "Verified complete Android native project files."
 
       - name: Sync Web Code into Capacitor Android Client
         run: |
