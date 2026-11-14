@@ -6,7 +6,7 @@
  */
 import { Capacitor } from '@capacitor/core';
 
-export const ORIGINAL_PRODUCTION_BACKEND = 'https://api.sumora.vedoworld.in';
+export const ORIGINAL_PRODUCTION_BACKEND = 'https://sumora-app.onrender.com';
 
 function isTrustedRemoteApiUrl(url: string): boolean {
   try {

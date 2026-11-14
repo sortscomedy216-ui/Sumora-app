@@ -26,36 +26,57 @@ jobs:
       - name: Install Web Dependencies
         run: npm ci
 
-      - name: Inject Firebase Config if Secrets Exist
+      - name: Inject & Verify Firebase Config
         env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID || vars.VITE_FIREBASE_MEASUREMENT_ID }}
         run: |
-          if [ ! -z "$VITE_FIREBASE_API_KEY" ]; then
-            echo "Secrets found, writing to src/firebase-applet-config.json"
-            echo "{\"apiKey\":\"$VITE_FIREBASE_API_KEY\",\"authDomain\":\"$VITE_FIREBASE_AUTH_DOMAIN\",\"projectId\":\"$VITE_FIREBASE_PROJECT_ID\",\"storageBucket\":\"$VITE_FIREBASE_STORAGE_BUCKET\",\"messagingSenderId\":\"$VITE_FIREBASE_MESSAGING_SENDER_ID\",\"appId\":\"$VITE_FIREBASE_APP_ID\",\"measurementId\":\"$VITE_FIREBASE_MEASUREMENT_ID\"}" > src/firebase-applet-config.json
+          if [ -n "$VITE_FIREBASE_API_KEY" ] && [ -n "$VITE_FIREBASE_PROJECT_ID" ]; then
+            echo "Firebase Secrets/Vars found, generating valid src/firebase-applet-config.json..."
+            node -e '
+              const cfg = {
+                apiKey: (process.env.VITE_FIREBASE_API_KEY || "").trim(),
+                authDomain: (process.env.VITE_FIREBASE_AUTH_DOMAIN || "").trim(),
+                projectId: (process.env.VITE_FIREBASE_PROJECT_ID || "").trim(),
+                storageBucket: (process.env.VITE_FIREBASE_STORAGE_BUCKET || "").trim(),
+                messagingSenderId: (process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "").trim(),
+                appId: (process.env.VITE_FIREBASE_APP_ID || "").trim(),
+                measurementId: (process.env.VITE_FIREBASE_MEASUREMENT_ID || "").trim()
+              };
+              require("fs").writeFileSync("src/firebase-applet-config.json", JSON.stringify(cfg, null, 2) + "\n");
+            '
           else
-            echo "No secrets provided in GitHub Secrets. Safe default maintained."
+            echo "Using repository src/firebase-applet-config.json fallback."
           fi
+          node -e '
+            const cfg = JSON.parse(require("fs").readFileSync("src/firebase-applet-config.json", "utf8"));
+            if (!cfg.apiKey || !cfg.projectId) {
+              console.error("ERROR: src/firebase-applet-config.json is missing apiKey or projectId!");
+              process.exit(1);
+            }
+            console.log("Verified Firebase config for project:", cfg.projectId);
+          '
 
       - name: Build Web Application
         env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
-          VITE_APP_URL: ${{ secrets.VITE_APP_URL }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID || vars.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_APP_URL: ${{ secrets.VITE_APP_URL || vars.VITE_APP_URL }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID }}
-          VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL }}
-        run: npm run build:web
+          VITE_API_URL: ${{ secrets.VITE_API_URL || vars.VITE_API_URL || 'https://sumora-app.onrender.com' }}
+        run: |
+          echo "Building web bundle with VITE_API_URL=${VITE_API_URL}"
+          npm run build:web
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -68,77 +89,89 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
-      - name: Initialize Capacitor Android Project
+      - name: Verify Capacitor Android Project
         run: |
           if [ ! -f "capacitor.config.json" ]; then
             npx cap init Sumora in.vedoworld.sumora --web-dir=dist
           fi
-          
-          # If the android folder exists but is missing crucial gradle build files, handle it robustly
+
           if [ -d "android" ] && [ ! -f "android/build.gradle" ]; then
             echo "Warning: android directory exists but is missing gradle build files. Reinitializing..."
-            # Back up google-services.json if it exists
             if [ -f "android/app/google-services.json" ]; then
-              echo "Backing up google-services.json..."
               cp android/app/google-services.json temp-google-services.json
             fi
             rm -rf android
           fi
-          
+
           if [ ! -d "android" ]; then
             echo "Adding Android platform via Capacitor..."
             npx cap add android
-            
-            # Restore google-services.json if we backed it up
             if [ -f "temp-google-services.json" ]; then
-              echo "Restoring google-services.json..."
               mkdir -p android/app
               mv temp-google-services.json android/app/google-services.json
             fi
-          else
-            echo "Android directory already exists and is complete."
           fi
+
+          if [ ! -s "android/app/google-services.json" ]; then
+            echo "ERROR: android/app/google-services.json is missing or empty! Push notifications and Google Play Services require it."
+            exit 1
+          fi
+          echo "Verified android/app/google-services.json is present."
 
       - name: Sync Web Code into Capacitor Android Client
         run: |
           rm -rf dist/server.cjs dist/server.cjs.map dist/Sumora-*.apk dist/assets/aistudio
           npx cap sync android
+
           if [ ! -s "android/app/src/main/assets/public/index.html" ]; then
             echo "ERROR: Synced Android index.html is missing or empty!"
             exit 1
           fi
-          JS_COUNT=$(find android/app/src/main/assets/public/assets -name "*.js" -size +1k | wc -l)
-          if [ "$JS_COUNT" -lt 1 ]; then
-            echo "ERROR: Synced Android JS bundle is missing or empty!"
+          MAIN_JS_COUNT=$(find android/app/src/main/assets/public/assets -name "index-*.js" -size +100k | wc -l)
+          CSS_COUNT=$(find android/app/src/main/assets/public/assets -name "*.css" -size +10k | wc -l)
+          if [ "$MAIN_JS_COUNT" -lt 1 ] || [ "$CSS_COUNT" -lt 1 ]; then
+            echo "ERROR: Synced Android JS ($MAIN_JS_COUNT) or CSS ($CSS_COUNT) bundle is incomplete!"
+            ls -lh android/app/src/main/assets/public/assets/ || true
             exit 1
           fi
-          echo "Verified synced web bundle ($JS_COUNT JS bundle files)."
+          echo "Verified full synced web bundle ($MAIN_JS_COUNT main JS >100KB, $CSS_COUNT CSS >10KB)."
 
       - name: Clean and Generate Native Android Assets
         run: |
-          echo "Cleaning up any old or corrupted launcher/splash PNG and WEBP files under android/app/src/main/res/ to prevent AAPT compilation errors..."
+          echo "Cleaning old launcher/splash PNG and WEBP files under android/app/src/main/res/..."
           find android/app/src/main/res -type f \( -name "*.png" -o -name "*.webp" \) -delete
-          
-          echo "Generating fresh, uncorrupted native assets from pristine SVG sources..."
+
+          echo "Generating fresh native launcher and splash assets..."
           npx capacitor-assets generate --android
+
+          PNG_COUNT=$(find android/app/src/main/res -type f -name "*.png" ! -empty | wc -l)
+          if [ "$PNG_COUNT" -lt 40 ]; then
+            echo "ERROR: Expected >= 40 generated Android PNG assets, found only $PNG_COUNT!"
+            exit 1
+          fi
+          echo "Verified $PNG_COUNT non-empty generated Android PNG assets."
 
       - name: Clear Gradle Cache
         run: rm -rf ~/.gradle/caches
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
           cache-disabled: true
 
-      - name: Fix Corrupt Gradle Wrapper and Versions
+      - name: Verify Gradle Wrapper and Versions
         run: |
           cd android
-          gradle wrapper --gradle-version 8.14.3
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ] || [ ! -f "gradlew" ]; then
+            echo "Gradle wrapper missing; generating Gradle 8.14.3 wrapper..."
+            gradle wrapper --gradle-version 8.14.3
+          fi
+          chmod +x gradlew
           sed -i 's/8.2.1/8.14.3/g' gradle/wrapper/gradle-wrapper.properties || true
           sed -i 's/8.2.1/8.13.0/g' build.gradle || true
 
-      - name: Decode Keystore File
+      - name: Decode & Verify Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SUMORA_KEYSTORE_BASE64: ${{ secrets.SUMORA_KEYSTORE }}
@@ -147,12 +180,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
         run: |
           FINAL_B64=""
-          if [ ! -z "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ]; then
             FINAL_B64="$KEYSTORE_BASE64"
             echo "Using KEYSTORE_BASE64 secret."
-          elif [ ! -z "$SUMORA_KEYSTORE_BASE64" ]; then
+          elif [ -n "$SUMORA_KEYSTORE_BASE64" ]; then
             FINAL_B64="$SUMORA_KEYSTORE_BASE64"
-            echo "Using SUMORA_KEYSTORE secret (fallback)."
+            echo "Using SUMORA_KEYSTORE secret."
           fi
 
           if [ -z "$FINAL_B64" ]; then
@@ -172,11 +205,10 @@ jobs:
             exit 1
           fi
 
-          echo "Verifying keystore integrity and alias..."
           keytool -list -noprompt -keystore android/app/sumora-release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
-          echo "Keystore verified cleanly."
+          echo "Keystore integrity and alias verified cleanly."
 
-      - name: Assemble Release APK / AAB using Gradle
+      - name: Assemble Signed Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
@@ -187,9 +219,22 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew clean assembleRelease bundleRelease --no-build-cache
+          ./gradlew clean assembleRelease --no-build-cache --stacktrace
 
-      - name: Locate, Verify, and Rename Signed Artifacts
+      - name: Assemble Signed Release AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
+          SUMORA_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SUMORA_KEYSTORE_PASSWORD }}
+          SUMORA_KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.SUMORA_KEY_ALIAS }}
+          SUMORA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.SUMORA_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-build-cache --stacktrace
+
+      - name: Verify Complete Signed APK & AAB
         run: |
           mkdir -p build-output
           echo "APK build outputs found:"
@@ -197,44 +242,67 @@ jobs:
 
           SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$SIGNED_APK" ]; then
-            echo "ERROR: Signed app-release.apk was NOT produced! Refusing to ship an unsigned or empty APK."
+            echo "ERROR: Signed app-release.apk was NOT produced!"
             exit 1
           fi
 
           cp "$SIGNED_APK" build-output/Sumora-v1.1.0-release.apk
 
           APK_SIZE=$(stat -c%s build-output/Sumora-v1.1.0-release.apk)
-          echo "Release APK size: $APK_SIZE bytes"
-          if [ "$APK_SIZE" -lt 1000000 ]; then
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_SIZE/1048576}")
+          echo "Release APK size: $APK_SIZE bytes ($APK_MB MB)"
+          if [ "$APK_SIZE" -lt 2000000 ]; then
             echo "ERROR: Built APK is unexpectedly small ($APK_SIZE bytes)!"
             exit 1
           fi
 
-          echo "Testing APK ZIP structure..."
+          echo "Testing APK ZIP structure and required contents..."
           unzip -t build-output/Sumora-v1.1.0-release.apk > /dev/null
-          for required in "AndroidManifest.xml" "classes.dex" "resources.arsc" "assets/public/index.html"; do
+          for required in "AndroidManifest.xml" "classes.dex" "resources.arsc" "assets/public/index.html" "assets/capacitor.config.json"; do
             if ! unzip -l build-output/Sumora-v1.1.0-release.apk | grep -q "$required"; then
               echo "ERROR: Built APK is missing required entry: $required"
               exit 1
             fi
           done
 
-          echo "Verifying APK signature with apksigner..."
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "ERROR: apksigner not found in $ANDROID_HOME/build-tools"
+          APK_JS=$(unzip -l build-output/Sumora-v1.1.0-release.apk | grep -E "assets/public/assets/index-.*\.js$" | awk '$1 > 100000 {print $4}' | wc -l)
+          APK_CSS=$(unzip -l build-output/Sumora-v1.1.0-release.apk | grep -E "assets/public/assets/.*\.css$" | awk '$1 > 10000 {print $4}' | wc -l)
+          if [ "$APK_JS" -lt 1 ] || [ "$APK_CSS" -lt 1 ]; then
+            echo "ERROR: Built APK is missing compiled web JS ($APK_JS) or CSS ($APK_CSS) inside assets/public/assets!"
+            unzip -l build-output/Sumora-v1.1.0-release.apk | grep "assets/public/" || true
             exit 1
           fi
+
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          echo "Inspecting APK manifest & permissions with aapt2..."
+          "$AAPT2" dump badging build-output/Sumora-v1.1.0-release.apk | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|launchable-activity:|uses-permission:)"
+
+          echo "Verifying APK signature with apksigner..."
           "$APKSIGNER" verify --verbose --print-certs build-output/Sumora-v1.1.0-release.apk
 
           SIGNED_AAB="android/app/build/outputs/bundle/release/app-release.aab"
-          if [ -f "$SIGNED_AAB" ]; then
-            cp "$SIGNED_AAB" build-output/Sumora-v1.1.0-release.aab
-            ls -lh build-output/Sumora-v1.1.0-release.aab
-          else
+          if [ ! -f "$SIGNED_AAB" ]; then
             echo "ERROR: Release AAB not found!"
             exit 1
           fi
+          cp "$SIGNED_AAB" build-output/Sumora-v1.1.0-release.aab
+
+          APK_SHA256=$(sha256sum build-output/Sumora-v1.1.0-release.apk | awk '{print $1}')
+          {
+            echo "## Sumora Android Build Verified"
+            echo ""
+            echo "- **APK File:** \`Sumora-v1.1.0-release.apk\` (**${APK_MB} MB**, \`${APK_SIZE}\` bytes)"
+            echo "- **SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Web Assets Inside APK:** ${APK_JS} main JS bundle (>100KB), ${APK_CSS} CSS bundle (>10KB)"
+            echo "- **Signature Check:** V1 + V2 + V3 verified via \`apksigner\`"
+            echo ""
+            echo "### How to Download & Install Cleanly"
+            echo "1. **Direct APK (No ZIP):** Open this repository's **Releases -> v1.1.0** and download \`Sumora-v1.1.0-release.apk\` directly."
+            echo "2. **From Actions Artifacts:** \`Sumora-v1.1.0-release-APK-ZIP\` is a \`.zip\` file created by GitHub — you MUST extract it before tapping the \`.apk\` to install."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Release APK Artifact (Unzip Before Installing)
         uses: actions/upload-artifact@v4

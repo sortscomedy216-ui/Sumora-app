@@ -2879,24 +2879,84 @@ async function startServer() {
     }
   });
 
-  // DEDICATED APK DOWNLOAD ROUTE: Redirects securely to official GitHub Release binaries or serves local file if exists
-  const handleApkDownload = (req: any, res: any) => {
+  // DEDICATED APK DOWNLOAD ROUTE: Serves verified local APK, configured APK_DOWNLOAD_URL, or GitHub Release binary
+  const handleApkDownload = async (_req: any, res: any) => {
     const filename = "Sumora-v1.1.0-release.apk";
     const localDistPath = path.join(process.cwd(), "dist", filename);
     const localPublicPath = path.join(process.cwd(), "public", filename);
 
-    if (fs.existsSync(localDistPath)) {
+    if (fs.existsSync(localDistPath) && fs.statSync(localDistPath).size > 1_000_000) {
       res.setHeader("Content-Type", "application/vnd.android.package-archive");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       return res.sendFile(localDistPath);
-    } else if (fs.existsSync(localPublicPath)) {
+    }
+    if (fs.existsSync(localPublicPath) && fs.statSync(localPublicPath).size > 1_000_000) {
       res.setHeader("Content-Type", "application/vnd.android.package-archive");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       return res.sendFile(localPublicPath);
-    } else {
-      // Backup fallback redirect so the download ALWAYS succeeds and never downloads an HTML file!
-      return res.redirect("https://github.com/sortscomedy216-ui/Sumora-app/releases/latest/download/Sumora-v1.1.0-release.apk");
     }
+
+    const customApkUrl = (process.env.APK_DOWNLOAD_URL || "").trim();
+    if (customApkUrl && /^https:\/\//i.test(customApkUrl)) {
+      return res.redirect(302, customApkUrl);
+    }
+
+    const ghToken = (process.env.GITHUB_TOKEN || process.env.GH_RELEASE_TOKEN || "").trim();
+    const ghRepo = (process.env.GITHUB_REPO || "sortscomedy216-ui/Sumora-app").trim();
+    const publicReleaseUrl = `https://github.com/${ghRepo}/releases/latest/download/${filename}`;
+
+    if (ghToken) {
+      try {
+        const releaseResp = await fetch(`https://api.github.com/repos/${ghRepo}/releases/latest`, {
+          headers: {
+            Authorization: `Bearer ${ghToken}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "Sumora-Server"
+          }
+        });
+        if (releaseResp.ok) {
+          const releaseJson: any = await releaseResp.json();
+          const apkAsset = Array.isArray(releaseJson?.assets)
+            ? releaseJson.assets.find((a: any) => typeof a?.name === "string" && a.name.endsWith(".apk") && a.size > 1_000_000)
+            : null;
+          if (apkAsset?.url) {
+            const assetResp = await fetch(apkAsset.url, {
+              headers: {
+                Authorization: `Bearer ${ghToken}`,
+                Accept: "application/octet-stream",
+                "User-Agent": "Sumora-Server"
+              },
+              redirect: "follow"
+            });
+            if (assetResp.ok && assetResp.body) {
+              res.setHeader("Content-Type", "application/vnd.android.package-archive");
+              res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+              if (apkAsset.size) res.setHeader("Content-Length", String(apkAsset.size));
+              const { Readable } = await import("stream");
+              return Readable.fromWeb(assetResp.body as any).pipe(res);
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn("[APK Download] Authenticated GitHub release fetch failed:", err?.message || err);
+      }
+    }
+
+    // Verify public release asset is actually reachable before redirecting so browsers never save a 9-byte 404 as .apk
+    try {
+      const headResp = await fetch(publicReleaseUrl, { method: "HEAD", redirect: "follow" });
+      const contentLen = Number(headResp.headers.get("content-length") || "0");
+      if (headResp.ok && contentLen > 1_000_000) {
+        return res.redirect(302, publicReleaseUrl);
+      }
+    } catch {
+      // Fall through to helpful 404 response
+    }
+
+    return res.status(404).json({
+      error: "APK download unavailable publicly because the GitHub repository is private or no release APK (>1MB) is published yet.",
+      hint: "Set APK_DOWNLOAD_URL or a read-only GH_RELEASE_TOKEN on Render, or publish the release APK to a public location."
+    });
   };
 
   app.get("/sumora.apk", handleApkDownload);
